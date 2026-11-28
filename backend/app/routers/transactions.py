@@ -9,6 +9,7 @@ from app.models import Transaction, ExchangeRate, CreditPayment, Statement, User
 from app.schemas import TransactionCreate, TransactionOut, TransactionUpdate
 from app.services.auth import get_current_user
 from app.services.ocr import save_upload, extract_text_from_image, parse_receipt
+from app.services.bank_import import default_paying_for
 from app.services.prepaid import apply_transaction as apply_prepaid, transaction_state as prepaid_transaction_state
 
 router = APIRouter(prefix="/api/transactions", tags=["transactions"])
@@ -121,6 +122,7 @@ def list_transactions(
     payer: Optional[str] = None,
     credit_payment_id: Optional[int] = None,
     statement_id: Optional[int] = None,
+    payment_method: Optional[str] = None,
     limit: int = Query(50, le=200),
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -155,6 +157,8 @@ def list_transactions(
         q = q.filter(Transaction.credit_payment_id == credit_payment_id)
     if statement_id is not None:
         q = q.filter(Transaction.statement_id == statement_id)
+    if payment_method:
+        q = q.filter(Transaction.payment_method == payment_method)
     rows = q.order_by(Transaction.date.desc()).offset(offset).limit(limit).all()
     return _attach_statement_labels(db, rows)
 
@@ -166,6 +170,8 @@ def create_transaction(
     current_user: User = Depends(get_current_user),
 ):
     tx = Transaction(**payload.model_dump(), owner_id=current_user.id)
+    if not tx.paying_for:
+        tx.paying_for = default_paying_for(db, current_user.id)   # unset -> the owner (Sadun)
     _apply_rates(tx, db)
     db.add(tx)
     apply_prepaid(db, current_user.id, tx)

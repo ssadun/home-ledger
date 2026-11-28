@@ -428,25 +428,32 @@
   }
 
 
-  // Largest single movements for a period; transfers/card settlements are not real spending or earnings.
-  function topMovers(txList, prefix, type, n) {
+  // Every real spending/earning of a period, biggest first; transfers/card settlements are not spending or earnings.
+  function periodMovers(txList, prefix, type) {
     return txList
       .filter(t => t.type === type && String(t.date || '').startsWith(prefix) && t.cat !== 'wire-transfer' && t.cat !== 'credit-card-payment')
-      .sort((a, b) => (Number(b.tryV) || 0) - (Number(a.tryV) || 0))
-      .slice(0, n);
+      .sort((a, b) => (Number(b.tryV) || 0) - (Number(a.tryV) || 0));
   }
 
   function TopFiveCard({ txList, tabs }) {
     const [tab, setTab] = React.useState(0);
+    const [full, setFull] = React.useState(null);   // 'expense' | 'income' → list of the whole period
+    const [detail, setDetail] = React.useState(null); // one movement, read-only
     const cur = tabs[Math.min(tab, tabs.length - 1)];
-    const col = (label, type, color) => {
-      const rows = topMovers(txList, cur.prefix, type, 5);
+    const acctName = id => { const a = ACCOUNTS.find(x => x.id === id); return a ? a.name : (id || ''); };
+    const ddmmyyyy = d => String(d || '').split('-').reverse().join('.');
+    const section = (label, type, color) => {
+      const all = periodMovers(txList, cur.prefix, type);
+      const total = all.reduce((sum, t) => sum + (Number(t.tryV) || 0), 0);
       return (
         <div className="dash-top5-col">
-          <div className="dash-top5-label" style={{ color }}>{label}</div>
-          {rows.length === 0 && <div className="dash-top5-empty">No data</div>}
-          {rows.map(t => (
-            <div className="dash-top5-row" key={t.id} title={t.desc + ' · ' + t.date}>
+          <button type="button" className="dash-top5-label dash-top5-head" style={{ color }} onClick={() => setFull(type)} title={'Show all ' + all.length + ' ' + label.toLowerCase()}>
+            <span>{label}</span><b>{netWorthLabel(total)}</b><span className="dash-top5-all">All {all.length} <Icon name="chevron-right" size={11} /></span>
+          </button>
+          {all.length === 0 && <div className="dash-top5-empty">No data</div>}
+          {all.slice(0, 5).map(t => (
+            <div className="dash-top5-row is-click" key={t.id} title={t.desc + ' · ' + t.date} role="button" tabIndex={0}
+              onClick={() => setDetail(t)} onKeyDown={e => { if (e.key === 'Enter') setDetail(t); }}>
               <span className="dash-top5-desc">{t.desc || (CATS[t.cat] || {}).label || t.cat}</span>
               <span className="dash-top5-amt" style={{ color }}>{netWorthLabel(t.tryV)}</span>
             </div>
@@ -454,6 +461,8 @@
         </div>
       );
     };
+    const fullRows = full ? periodMovers(txList, cur.prefix, full) : [];
+    const fullColor = full === 'income' ? 'var(--green)' : 'var(--red)';
     return (
       <div className="dash-widget dash-top5">
         <div className="dash-widget-head"><Icon name="trophy" size={15} /><span className="dash-widget-title">Top 5</span>
@@ -463,8 +472,64 @@
             ))}
           </div>
         </div>
-        {col('Spending', 'expense', 'var(--red)')}
-        {col('Earnings', 'income', 'var(--green)')}
+        {section('Spending', 'expense', 'var(--red)')}
+        {section('Earnings', 'income', 'var(--green)')}
+        {full && (
+          <div className="backdrop" onMouseDown={e => { if (e.target.classList.contains('backdrop')) setFull(null); }}>
+            <div className="modal dash-top5-modal">
+              <div className="modal-head">
+                <div className="modal-head-l">
+                  <div className="modal-title"><Icon name="trophy" size={16} />{(full === 'income' ? 'Earnings' : 'Spending') + ' — ' + cur.label}</div>
+                  <div className="modal-sub">{fullRows.length} movements · {netWorthLabel(fullRows.reduce((sum, t) => sum + (Number(t.tryV) || 0), 0))} · bank &amp; card</div>
+                </div>
+                <button id="dash-top5-modal-close-btn" className="m-close" onClick={() => setFull(null)}><Icon name="x" size={17} /></button>
+              </div>
+              <div className="modal-body dash-top5-list">
+                {fullRows.map((t, i) => (
+                  <div className="dash-top5-frow is-click" key={t.id} role="button" tabIndex={0}
+                    onClick={() => setDetail(t)} onKeyDown={e => { if (e.key === 'Enter') setDetail(t); }}>
+                    <span className="dash-top5-rank">{i + 1}</span>
+                    <span className="dash-top5-fmain">
+                      <span className="dash-top5-desc">{t.desc || (CATS[t.cat] || {}).label || t.cat}</span>
+                      <small>{ddmmyyyy(t.date)} · {(CATS[t.cat] || {}).label || t.cat} · {acctName(t.paymentMethod)}</small>
+                    </span>
+                    <span className="dash-top5-amt" style={{ color: fullColor }}>{netWorthLabel(t.tryV)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+        {detail && (() => {
+          const t = detail;
+          const sym = { TRY: '₺', USD: '$', EUR: '€' }[t.cur] || '';
+          const rows = [
+            ['Date', String(t.date || '').split('-').reverse().join('.')],
+            ['Type', t.type === 'income' ? 'Earning' : 'Spending'],
+            ['Category', (CATS[t.cat] || {}).label || t.cat],
+            ['Account / Card', (ACCOUNTS.find(a => a.id === t.paymentMethod) || {}).name || t.paymentMethod || '–'],
+            ['Amount', sym + grp(Math.abs(Number(t.amt) || 0), 2) + ' ' + (t.cur || '')],
+            t.cur && t.cur !== 'TRY' && ['In TRY', netWorthLabel(t.tryV, 2)],
+            ['Payer', t.payer || '–'],
+            t.type === 'expense' && ['Paying For', t.payingFor || '–'],
+            t.statementLabel && ['Statement', t.statementLabel],
+            t.note && t.note !== 'banka_import' && t.note !== 'virman_fark' && ['Note', t.note],
+          ].filter(Boolean);
+          return (
+            <div className="backdrop" onMouseDown={e => { if (e.target.classList.contains('backdrop')) setDetail(null); }}>
+              <div className="modal dash-top5-modal">
+                <div className="modal-head">
+                  <div className="modal-head-l"><div className="modal-title"><Icon name="receipt" size={16} />Movement Details</div></div>
+                  <button id="dash-top5-detail-close-btn" className="m-close" onClick={() => setDetail(null)}><Icon name="x" size={17} /></button>
+                </div>
+                <div className="modal-body dash-top5-detail">
+                  <div className="dash-top5-detail-desc">{t.desc}</div>
+                  {rows.map(([k, v]) => (<div className="dash-top5-drow" key={k}><span>{k}</span><b>{v}</b></div>))}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     );
   }
@@ -684,13 +749,16 @@
   // Overnight-interest accounts (ON, Oksijen/Odea, QNB Kazandıran) shuffle money in and out by the day:
   // their transfers and deductions are noise on the home screen, so drop them from the shared TX list.
   const OVERNIGHT_NOISE = new Set(['wire-transfer', 'commission', 'tax']);
-  const PRINCIPAL_RETURN = /vadesize\s+d[oöÖ]nen\s+anapara|vadesizden\s+vadeliye\s+aktar[iıİ]m/i;
+  const PRINCIPAL_RETURN = /vadesize\s+d[oöÖ]nen\s+anapara|vadesizden\s+vadeliye\s+aktar[iıİ]m|stopaj|gelir\s+vergisi/i;
+  // Wire Transfers between my own accounts (virman, my own name, to/from term deposits, my broker). Wire Transfers to other
+  // people stay visible. shortcut: description heuristic, replace with a real own-account link if it misfires.
+  const OWN_TRANSFER = /virman|sadun\s+sev[iıİ]ngen|kendisi|vadesizden|vadesize|vadeli\s+hesap|kazand[iıİ]ran\s+g[uüÜ]nl[uüÜ]k|midas\s+menkul/i;
   function dropOvernightNoise() {
     const keys = new Set(ACCOUNTS.filter(a => a.type === 'bank' && a.bankSubtype === 'overnight').map(a => a.id));
     for (let i = TX.length - 1; i >= 0; i--) {
       const t = TX[i];
-      // "Vadesize Dönen Anapara" / "Vadesizden Vadeliye Aktarım" = principal moving between demand and term deposit, not income/spending
-      if (PRINCIPAL_RETURN.test(t.desc || '') || (keys.has(t.paymentMethod) && OVERNIGHT_NOISE.has(t.cat) && t.note !== 'virman_fark')) TX.splice(i, 1);
+      // "Vadesize Dönen Anapara" / "Vadesizden Vadeliye Aktarım" = principal moving between demand and term deposit; "Stopaj" = withholding tax on deposit interest — none of it is real income/spending
+      if (PRINCIPAL_RETURN.test(t.desc || '') || (t.cat === 'wire-transfer' && OWN_TRANSFER.test(t.desc || '')) || (keys.has(t.paymentMethod) && OVERNIGHT_NOISE.has(t.cat) && t.note !== 'virman_fark')) TX.splice(i, 1);
     }
   }
 

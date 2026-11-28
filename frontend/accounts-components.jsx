@@ -546,6 +546,17 @@
               </React.Fragment>
             )}
 
+            {isCredit && (
+              <div className="detail-activity">
+                <div className="detail-activity-head">
+                  <span className="detail-section-label"><Icon name="activity" size={12} />Transactions</span>
+                  <a id="acct-detail-transactions-link" className="detail-activity-more" href={'Spending.html?account=' + encodeURIComponent(account.id)}>
+                    View Transactions<Icon name="arrow-right" size={12} />
+                  </a>
+                </div>
+              </div>
+            )}
+
             {showActivity &&
             <div className="detail-activity">
                 <div className="detail-activity-head">

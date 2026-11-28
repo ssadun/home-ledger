@@ -191,7 +191,28 @@
         const keyword = rec.matchKeyword ? trFold(rec.matchKeyword.trim()) : '';
         const dueMs = new Date(rec.nextDue).getTime();
         let best = null;
-        if (keyword) {
+        if (rec.cat === 'subscriptions' && rec.frequency === 'monthly') {
+          // Subscriptions are billed once a month on a day that drifts (card posting date, weekends), so the
+          // match window is the DUE MONTH, not ±3 days: same keyword (or same payment method when there is no
+          // keyword) AND an amount within 10% of the bill — in TRY at the stored rate or today's rate, since a
+          // USD plan posts a slightly different TRY figure every month.
+          const dueMonth = String(rec.nextDue).slice(0, 7);
+          const recPm = rec.paymentMethod ? resolvePM(rec.paymentMethod) : null;
+          const refs = [rec.tryAmount, toTRY(rec.amount, rec.cur)].filter(v => v != null && v > 0);
+          let bestDeltaAmt = Infinity;
+          TX.forEach(tx => {
+            if (settledTxIds.has(tx.id) || tx.type !== 'expense' || !String(tx.date).startsWith(dueMonth)) return;
+            // keyword wins; otherwise the item's first name word within its own category, otherwise (only when the item
+            // does have an account) the same account — a subscription needn't be tied to any account.
+            const nameWord = trFold((rec.name || '').split(/\s+/)[0] || '');
+            const byName = nameWord.length >= 4 && tx.cat === rec.cat && trFold(tx.desc).includes(nameWord);
+            const byPm = !!recPm && (resolvePM(tx.paymentMethod) || {}).key === recPm.key;
+            if (keyword ? !window.kwMatch(trFold(tx.desc), keyword) : !(byName || byPm)) return;
+            const txTry = tx.tryV != null ? tx.tryV : toTRY(tx.amt, tx.cur);
+            const deltaAmt = Math.min(...refs.map(r => Math.abs(txTry - r) / r));
+            if (deltaAmt <= 0.10 && deltaAmt < bestDeltaAmt) { best = tx; bestDeltaAmt = deltaAmt; }
+          });
+        } else if (keyword) {
           // Real household data has same-day near-duplicates for a keyword
           // (e.g. the support payment itself plus a same-day bank commission
           // line "…NAFAKASI BEDELI-KOM" for a few TL) — nearest-by-date alone
@@ -205,7 +226,7 @@
             if (settledTxIds.has(tx.id)) return;
             const deltaDate = Math.abs(new Date(tx.date).getTime() - dueMs) / 86400000;
             if (deltaDate > 3) return;
-            if (!trFold(tx.desc).includes(keyword)) return;
+            if (!window.kwMatch(trFold(tx.desc), keyword)) return;
             const txTry = tx.tryV != null ? tx.tryV : toTRY(tx.amt, tx.cur);
             const deltaAmt = Math.abs(txTry - recTryAmt);
             if (deltaDate < bestDeltaDate || (deltaDate === bestDeltaDate && deltaAmt < bestDeltaAmt)) {
@@ -697,15 +718,19 @@
     // below. Kept as a separate layer over `events` (rather than a 3rd
     // buildEvents() arg) since the person-total chips themselves must keep
     // reading the FULL month regardless of which chip is active.
+    const [q, setQ] = React.useState('');
+    const [searchOpen, setSearchOpen] = React.useState(false);
     const viewEvents = React.useMemo(() => {
-      if (!pf) return events;
+      const needle = trFold(q.trim());
+      if (!pf && !needle) return events;
       const out = {};
       Object.entries(events).forEach(([d, arr]) => {
-        const filtered = arr.filter(ev => ev.payingFor === pf);
+        const filtered = arr.filter(ev => (!pf || ev.payingFor === pf)
+          && (!needle || trFold([ev.desc, ev.name, ev.title, ev.catLabel, ev.accountName].filter(Boolean).join(' ')).includes(needle)));
         if (filtered.length) out[d] = filtered;
       });
       return out;
-    }, [events, pf]);
+    }, [events, pf, q]);
     // Only computed (and only grows the grid) while a statement filter is
     // active -- gridDays() treats a null range exactly like before.
     const stRange = React.useMemo(() => statementDateRange(st), [st]);
@@ -750,13 +775,26 @@
     // detail panel lists every one of that person's events across the whole
     // visible month (rather than the "Select A Day" placeholder) — flattened
     // out of viewEvents (already narrowed to this payer) and date-sorted.
+    // With no day selected, a payer chip or a search lists every matching movement of the month in the detail panel.
+    const searching = !!q.trim();
     const pfEvts = React.useMemo(() => {
-      if (!pf || sel) return [];
+      if ((!pf && !searching) || sel) return [];
       const list = [];
       Object.entries(viewEvents).forEach(([d, arr]) => arr.forEach(ev => list.push({ date: d, ev })));
-      list.sort((a, b) => a.date.localeCompare(b.date));
+      list.sort((a, b) => (searching ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)));
       return list;
-    }, [pf, sel, viewEvents]);
+    }, [pf, searching, sel, viewEvents]);
+
+    // Clicking outside the calendar drops keyboard focus from the day button, while the selected day stays highlighted.
+    const calRootRef = React.useRef(null);
+    React.useEffect(() => {
+      const onDown = (e) => {
+        if (calRootRef.current && !calRootRef.current.contains(e.target) && document.activeElement && document.activeElement.classList
+          && document.activeElement.classList.contains('cal-day')) document.activeElement.blur();
+      };
+      document.addEventListener('mousedown', onDown);
+      return () => document.removeEventListener('mousedown', onDown);
+    }, []);
 
     // Live combined balance across all accounts (independent of the shown month).
     const acctTotal = accountsTotalTRY();
@@ -786,7 +824,7 @@
 
     return (
       <React.Fragment>
-        <div className="cal-layout">
+        <div className="cal-layout" ref={calRootRef}>
           {/* ── Left column: Total Balance chip + calendar grid card ── */}
           <div className="cal-col">
           {acctCount > 0 && (
@@ -797,31 +835,49 @@
               <b>{acctTotal < 0 ? '−₺' : '₺'}{grp(Math.abs(acctTotal), 0)}</b>
             </span>
           )}
+          <div className="cal-summary">
+            <span className="cal-chip income"><Icon name="arrow-down-left" size={11} />Income<b>₺{grp(mInc, 0)}</b></span>
+            <span className="cal-chip expense"><Icon name="arrow-up-right" size={11} />Expense<b>₺{grp(mExp, 0)}</b></span>
+          </div>
           <div className="cal-card">
-          {pmOptions.length > 0 && (
-            <div className="cal-filter">
-              <span className="filter-label"><Icon name="wallet" size={11} />Payment Method</span>
-              <div className="select-wrap">
-                <StyledSelect id="cal-pm-filter" className="sel" value={pm}
-                  onChange={(e) => { setPm(e.target.value); setSel(null); }}>
-                  <option value="">All Methods</option>
-                  {pmOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
-                </StyledSelect>
+          <div className="cal-filter cal-filter-has-search">
+              {pmOptions.length > 0 && (
+                <div className="cal-filter-item" title="Payment Method">
+                  <span className="filter-label"><Icon name="wallet" size={13} /></span>
+                  <div className="select-wrap">
+                    <StyledSelect id="cal-pm-filter" className="sel" value={pm}
+                      onChange={(e) => { setPm(e.target.value); setSel(null); }}>
+                      <option value="">All Methods</option>
+                      {pmOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+                    </StyledSelect>
+                  </div>
+                </div>
+              )}
+              {stmtOptions.length > 0 && (
+                <div className="cal-filter-item" title="Statement">
+                  <span className="filter-label"><Icon name="file-text" size={13} /></span>
+                  <div className="select-wrap">
+                    <StyledSelect id="cal-statement-filter" className="sel" value={st}
+                      onChange={(e) => { setSt(e.target.value); setSel(null); }}>
+                      <option value="">All Statements</option>
+                      {stmtOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
+                    </StyledSelect>
+                  </div>
+                </div>
+              )}
+              <div className={'cal-search-box' + (searchOpen || q ? ' open' : '')}>
+                <button id="cal-search-toggle-btn" type="button" className="cal-search-btn" title="Search this month's transactions"
+                  onClick={() => { setSearchOpen(true); setTimeout(() => { const el = document.getElementById('cal-search-input'); if (el) el.focus(); }, 30); }}>
+                  <Icon name="search" size={14} />
+                </button>
+                <input id="cal-search-input" className="cal-search-input" placeholder="Search this month's transactions…" value={q}
+                  tabIndex={searchOpen || q ? 0 : -1}
+                  onChange={(e) => { setQ(e.target.value); setSel(null); }}
+                  onBlur={() => { if (!q) setSearchOpen(false); }}
+                  onKeyDown={(e) => { if (e.key === 'Escape') { setQ(''); setSearchOpen(false); } }} />
+                {q && <button type="button" className="cal-search-clear" title="Clear" onClick={() => { setQ(''); setSearchOpen(false); }}><Icon name="x" size={13} /></button>}
               </div>
             </div>
-          )}
-          {stmtOptions.length > 0 && (
-            <div className="cal-filter">
-              <span className="filter-label"><Icon name="file-text" size={11} />Statement</span>
-              <div className="select-wrap">
-                <StyledSelect id="cal-statement-filter" className="sel" value={st}
-                  onChange={(e) => { setSt(e.target.value); setSel(null); }}>
-                  <option value="">All Statements</option>
-                  {stmtOptions.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
-                </StyledSelect>
-              </div>
-            </div>
-          )}
           <div className="cal-header">
             <button id="cal-prev-month-btn" className="cal-nav-btn" onClick={() => step(-1)} title="Previous Month"><Icon name="chevron-left" size={16} /></button>
             <div className="cal-header-center">
@@ -858,11 +914,8 @@
           </div>
 
           {/* ── Right column: Income/Expense chips + day detail panel ── */}
-          <div className="cal-col">
-          <div className="cal-summary">
-            <span className="cal-chip income"><Icon name="arrow-down-left" size={11} />Income<b>₺{grp(mInc, 0)}</b></span>
-            <span className="cal-chip expense"><Icon name="arrow-up-right" size={11} />Expense<b>₺{grp(mExp, 0)}</b></span>
-          </div>
+          <div className="cal-col cal-col-right">
+          <div className="cal-col-inner">
           {payingForData.length > 0 && (
             <div className="cal-pf-wrap">
               <span className="cal-pf-head">
@@ -953,11 +1006,11 @@
                 </div>
               )}
             </React.Fragment>
-          ) : pf ? (
+          ) : (pf || searching) ? (
             <React.Fragment>
               <div className="cal-detail-head">
-                <Icon name={pf === 'Shared' ? 'users' : 'user'} size={15} style={{ color: pfColor(pf) }} />
-                <span className="cal-detail-date" style={{ color: pfColor(pf) }}>{pf}</span>
+                {searching ? <Icon name="search" size={15} /> : <Icon name={pf === 'Shared' ? 'users' : 'user'} size={15} style={{ color: pfColor(pf) }} />}
+                <span className="cal-detail-date" style={searching ? undefined : { color: pfColor(pf) }}>{searching ? '“' + q.trim() + '”' : pf}</span>
                 <span className="cal-detail-dow">{MONTHS[month]} {year}</span>
                 <span className="cal-detail-count">{pfEvts.length} transaction{pfEvts.length !== 1 ? 's' : ''}</span>
               </div>
@@ -1010,7 +1063,7 @@
                 <div className="cal-empty">
                   <Icon name="calendar-x2" size={28} />
                   <span className="et">No Transactions</span>
-                  <span className="es">No recorded activity for {pf} this month.</span>
+                  <span className="es">{searching ? 'Nothing matches your search this month.' : 'No recorded activity for ' + pf + ' this month.'}</span>
                 </div>
               )}
             </React.Fragment>
@@ -1021,6 +1074,7 @@
               <span className="es">Click any day to see its transactions and navigate to records.</span>
             </div>
           )}
+          </div>
           </div>
           </div>
           </div>

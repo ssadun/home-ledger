@@ -30,6 +30,8 @@
 .rl-desc{font-size:12px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rl-date{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .rl-date .dow{color:var(--muted);margin-left:3px}
+.rl-source{display:inline-flex;align-items:center;gap:4px;margin-left:8px;color:var(--slate)}
+.rl-source svg{width:10px;height:10px}
 .rl-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .rl-right .rl-ext{color:var(--muted);margin-left:2px}
 .rec-linked-row:hover .rl-ext{color:var(--accent)}

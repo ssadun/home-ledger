@@ -115,6 +115,13 @@
   }
 
   // ── Table row ─────────────────────────────────────────────────────────
+  // A subscription may have no account/card of its own: it is billed wherever the monthly amount actually left
+  // from, so show the account of its latest linked transaction instead.
+  function recPaymentMethod(rec) {
+    if (rec.paymentMethod || rec.cat !== 'subscriptions') return rec.paymentMethod;
+    const linked = (window.RECURRING_DATA && window.RECURRING_DATA.REC_TX_MAP && window.RECURRING_DATA.REC_TX_MAP[rec.id]) || [];
+    return (linked[0] && linked[0].pm) || '';
+  }
   const REC_DEFAULT_ORDER = ['name', 'status', 'frequency', 'weekendRule', 'payer', 'payingFor', 'paymentMethod', 'nextDue', 'amount'];
   const REC_CELLS = {
     name: (rec) => {
@@ -138,7 +145,7 @@
     weekendRule: (rec) => <td key="weekendRule" data-label="Weekend"><WeekendBadge rule={rec.weekendRule} /></td>,
     payer: (rec) => <td key="payer" data-label="Payer"><PayerBadge name={rec.payer} /></td>,
     payingFor: (rec) => <td key="payingFor" data-label="Paying For"><PayingForCell value={rec.payingFor} /></td>,
-    paymentMethod: (rec) => <td key="paymentMethod" data-label="Payment Method"><PaymentMethodCell value={rec.paymentMethod} /></td>,
+    paymentMethod: (rec) => <td key="paymentMethod" data-label="Payment Method"><PaymentMethodCell value={recPaymentMethod(rec)} /></td>,
     nextDue: (rec) => (
       <td key="nextDue" data-label="Next Due">
         {rec.nextDue ? (
@@ -288,7 +295,17 @@
                 </span>
                 <div className="rl-info">
                   <span className="rl-desc">{tx.desc}</span>
-                  <span className="rl-date">{fmtDate(tx.date)} <span className="dow">{dowOf(tx.date)}</span></span>
+                  <span className="rl-date">{fmtDate(tx.date)} <span className="dow">{dowOf(tx.date)}</span>
+                    {(() => {
+                      // Where the money left from: the card for a credit/debit card, otherwise the bank.
+                      const acc = ((window.ACCOUNTS_DATA && window.ACCOUNTS_DATA.ACCOUNTS) || []).find(a => a.id === tx.pm);
+                      if (!acc) return null;
+                      const isCard = acc.type === 'credit' || acc.type === 'debit';
+                      const last4 = String(acc.number || '').replace(/\D/g, '').slice(-4);
+                      const label = isCard ? acc.name + (last4 ? ' \u00b7 ' + last4 : '') : (acc.institution && acc.institution !== '\u2013' ? acc.institution : acc.name);
+                      return <span className="rl-source"><Icon name={isCard ? 'credit-card' : 'landmark'} size={10} />{label}</span>;
+                    })()}
+                  </span>
                 </div>
               </div>
               <div className="rl-right">
@@ -337,7 +354,7 @@
         { key: 'name', label: 'Name', ok: !!f.name.trim() },
         { key: 'cat', label: 'Category', ok: !!f.cat },
         { key: 'amount', label: 'Amount', ok: !!amtNum },
-        { key: 'paymentMethod', label: 'Payment Method', ok: !!f.paymentMethod },
+        { key: 'paymentMethod', label: 'Payment Method', ok: !!f.paymentMethod || f.cat === 'subscriptions' },
       ]);
       setInvalid(v.keys); setFormErr(v.message);
       if (!v.ok) return;
@@ -486,7 +503,7 @@
               {/* Row 6: Payment Method + Amount */}
               <div className="form-grid">
                 <div className={"form-field" + (invalid.paymentMethod ? ' field-invalid' : '')}>
-                  <span className="field-label">Payment Method<span className="field-required-mark">*</span></span>
+                  <span className="field-label">Payment Method{f.cat !== 'subscriptions' && <span className="field-required-mark">*</span>}</span>
                   <PaymentMethodSelect id="rec-payment-method" triggerId="rec-payment-method-trigger-btn" value={f.paymentMethod} onChange={v => set('paymentMethod', v)}
                     groups={PAYMENT_METHOD_GROUPS} accounts={paymentMethodAccounts()} />
                 </div>
@@ -505,7 +522,7 @@
               <div className="form-grid">
                 <div className="form-field full">
                   <span className="field-label">Match Keyword <span style={{ color: 'var(--muted)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>(optional)</span></span>
-                  <input id="rec-modal-match-keyword-input" className="field-input" placeholder="e.g. NAFAKASI" value={f.matchKeyword} onChange={e => set('matchKeyword', e.target.value)} />
+                  <input id="rec-modal-match-keyword-input" className="field-input" placeholder="e.g. NAFAKASI  ·  GOOGLE%ONE (% = any text)" value={f.matchKeyword} onChange={e => set('matchKeyword', e.target.value)} />
                 </div>
               </div>
 

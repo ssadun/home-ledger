@@ -44,6 +44,7 @@
 :root,
 :root[data-theme="dark"]{
   color-scheme:dark;
+  --search-placeholder:#E2E8FF;   /* hint text inside every search box */
 
   /* Surfaces */
   --bg:#0d0f14;        /* page */
@@ -103,6 +104,7 @@
    the hue, controls their weight. */
 :root[data-theme="light"]{
   color-scheme:light;
+  --search-placeholder:var(--muted);   /* #E2E8FF is near-white: unreadable on the light surfaces */
 
   /* Surfaces */
   --bg:#f5f7fb;

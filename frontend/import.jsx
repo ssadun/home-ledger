@@ -1303,9 +1303,15 @@
           if (already) {
             if (!already.minimum) {
               try {
+                // The placeholder's window opens at the dump's first purchase, which can reach back into the
+                // previous cycle; the billed window starts the day after the previous statement's cutover.
+                // Without this the PATCH 409s (overlap) and the real total/minimum never land.
+                const prev = existingCPs.filter(cp => cp.accountId === acct._dbId && cp.id !== already.id && cp.cutoverDate && cp.cutoverDate < already.cutoverDate)
+                  .sort((a, b) => (a.cutoverDate < b.cutoverDate ? 1 : -1))[0];
                 const updated = await window.HL_CREDIT_PAYMENTS_API.update(already.id, {
                   ...already, total: rec.total, minimum: rec.minimum || rec.min_payment || 0,
                   paymentDate: rec.payment_due,
+                  periodFrom: prev ? addOneDay(prev.cutoverDate) : already.periodFrom,
                 });
                 if (pickedFile) {
                   try { await window.HL_CREDIT_PAYMENTS_API.previewStatement(updated.id, pickedFile); }

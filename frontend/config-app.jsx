@@ -985,7 +985,7 @@
   }
 
   // ── Detail section table — sortable, resizable, drag-reorderable; rows open the editor ──
-  function CfgSectionTable({ section, items, onEdit, onAdd, onTcmb, onBatchDelete }) {
+  function CfgSectionTable({ section, items, onEdit, onAdd, onTcmb, onRemap, onBatchDelete }) {
     const { useResizableColumns, ColResizer, FitColumnsButton, ResetOrderButton, ExportData } = window;
     // Map the section's columns to the resizable hook's descriptor shape.
     const cols = React.useMemo(() => section.columns.map(c => ({
@@ -1169,6 +1169,11 @@
                   <Icon name="refresh-cw" size={14} />Retrieve From TCMB
                 </button>
               )}
+              {section.id === 'statement-mappings' && (
+                <button id="cfg-remap-btn" ref={tcmbBtnRef} className="action-modal-btn tcmb cfg-tcmb-btn" onClick={onRemap} title="Run the mappings again over every imported transaction">
+                  <Icon name="refresh-cw" size={14} />Re-map
+                </button>
+              )}
               <button id="cfg-add-item-btn" ref={addBtnRef} className={'action-modal-btn ok cfg-add-btn ha-overflow' + (addInMore ? ' cfg-add-overflowed' : '')} onClick={onAdd} aria-hidden={addInMore} tabIndex={addInMore ? -1 : undefined}>
                 <Icon name="plus" size={14} />{section.addLabel || 'Add Item'}
               </button>
@@ -1279,6 +1284,53 @@
   }
 
   // ── App ──────────────────────────────────────────────────────────────────
+  // Re-runs the mappings over all imported transactions, batch by batch, with a progress bar.
+  function RemapModal({ onClose }) {
+    const [st, setSt] = React.useState({ total: null, done: 0, changed: 0, finished: false, error: '' });
+    React.useEffect(() => {
+      let alive = true;
+      (async () => {
+        let offset = 0, changed = 0;
+        try {
+          for (;;) {
+            const r = await window.HL_STATEMENT_MAPPINGS_API.remap(offset, 300);
+            if (!alive) return;
+            offset = r.next_offset; changed += r.changed;
+            setSt({ total: r.total, done: offset, changed, finished: r.done, error: '' });
+            if (r.done) return;
+          }
+        } catch (e) { if (alive) setSt(s => ({ ...s, error: e.message || 'Re-map failed' })); }
+      })();
+      return () => { alive = false; };
+    }, []);
+    const pct = st.total ? Math.min(100, Math.round(st.done / st.total * 100)) : (st.finished ? 100 : 0);
+    const busy = !st.finished && !st.error;
+    return (
+      <div className="backdrop" onMouseDown={e => { if (!busy && e.target.classList.contains('backdrop')) onClose(); }}>
+        <div className="modal cfg-modal" style={{ width: 440 }}>
+          <div className="modal-head">
+            <span className="modal-title"><Icon name="refresh-cw" size={15} color="var(--gold)" />Re-map Imported Transactions</span>
+            {!busy && <button id="cfg-remap-close-btn" className="m-close" onClick={onClose}><Icon name="x" size={17} /></button>}
+          </div>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ height: 8, borderRadius: 4, background: 'var(--bg2)', overflow: 'hidden' }}>
+              <div id="cfg-remap-bar" style={{ width: pct + '%', height: '100%', background: st.error ? 'var(--red)' : 'var(--gold)', transition: 'width .2s' }} />
+            </div>
+            <div id="cfg-remap-status" style={{ fontSize: 13, color: 'var(--text)' }}>
+              {st.error ? st.error
+                : st.finished ? (st.changed + ' of ' + st.total + ' transaction' + (st.total !== 1 ? 's' : '') + ' re-categorized.')
+                : st.total == null ? 'Starting…' : ('Processing ' + st.done + ' of ' + st.total + '…  ' + st.changed + ' updated so far')}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--muted)' }}>Only description rules can run again (the bank's tag is not stored). Rows that match no rule keep their category.</div>
+          </div>
+          <div className="modal-foot">
+            <button id="cfg-remap-done-btn" className="amb ok" disabled={busy} onClick={onClose}>{busy ? "Working…" : "Done"}</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function App() {
     const { useTweaks, TweaksPanel, TweakSection, TweakColor } = window;
     const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
@@ -1293,6 +1345,7 @@
     const [confirmDel, setConfirmDel] = React.useState(null);
     const [histCurrency, setHistCurrency] = React.useState(null);
     const [tcmbOpen, setTcmbOpen] = React.useState(false);
+    const [remapOpen, setRemapOpen] = React.useState(false);
 
     // Categories are persisted to the backend; load them on mount (the other
     // config sections still use their static seed for now).
@@ -1731,8 +1784,11 @@
               onEdit={(it) => setModal({ item: it })}
               onAdd={() => setModal({ item: null })}
               onBatchDelete={deleteMany}
-              onTcmb={() => setTcmbOpen(true)} />
+              onTcmb={() => setTcmbOpen(true)}
+              onRemap={() => setRemapOpen(true)} />
           )}
+
+          {remapOpen && <RemapModal onClose={() => setRemapOpen(false)} />}
 
           {tcmbOpen && (
             <TcmbRetrieveModal

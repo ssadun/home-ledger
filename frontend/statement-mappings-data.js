@@ -66,5 +66,15 @@
     return true;
   }
 
-  window.HL_STATEMENT_MAPPINGS_API = { list, create, update, remove, fromApi, toApi };
+  // One batch of the re-map job: {total, next_offset, changed, done}. The caller loops, which is what drives its progress bar.
+  async function remap(offset, limit) {
+    const res = await api()('/api/statement-mappings/remap', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offset: offset || 0, limit: limit || 300 }),
+    });
+    if (!res.ok) throw new Error(await errorText(res, 'Re-map failed'));
+    return res.json();
+  }
+
+  window.HL_STATEMENT_MAPPINGS_API = { list, create, update, remove, remap, fromApi, toApi };
 })();

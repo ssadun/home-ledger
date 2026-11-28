@@ -551,6 +551,18 @@
 
     React.useEffect(() => { setPage(1); setSelected(new Set()); }, [month, year, account, txType, direction, search, perPage]);
 
+    // Deep link ?highlight=<transaction id>: open on that row's page and show its details once the month has loaded.
+    const hlDone = React.useRef(false);
+    React.useEffect(() => {
+      const h = Number(new URLSearchParams(window.location.search).get('highlight'));
+      if (!h || hlDone.current) return;
+      const idx = sorted.findIndex(r => r._dbId === h);
+      if (idx < 0) return;
+      hlDone.current = true;
+      setPage(Math.floor(idx / perPage) + 1);
+      setDetail(sorted[idx]);
+    }, [sorted, perPage]);
+
     function toggleSort(col) {
       if (rz.isResizing || rz.wasResizingRef.current) return;   // don't sort during/after a column drag
       setSort(s => s.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'desc' });

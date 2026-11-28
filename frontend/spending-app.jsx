@@ -89,7 +89,7 @@
   ];
 
   // ── Table body — memoized so rows do NOT re-render during a column drag ──
-  const TableBody = React.memo(function TableBody({ rows, colCount, flashId, grouped, month, year, onEdit, order, selectable, selectedSet, onToggleSelect, collapsedWeeks, onToggleWeek }) {
+  const TableBody = React.memo(function TableBody({ rows, colCount, flashId, highlightId, grouped, month, year, onEdit, order, selectable, selectedSet, onToggleSelect, collapsedWeeks, onToggleWeek }) {
     const selProps = (tx) => ({ selectable, selected: selectable && selectedSet.has(tx.id), onToggleSelect });
     if (rows.length === 0) {
       return (
@@ -107,7 +107,7 @@
     if (!grouped) {
       return (
         <tbody>
-          {rows.map(tx => <TxRow key={tx.id} tx={tx} flash={tx.id === flashId} onEdit={onEdit} order={order} {...selProps(tx)} />)}
+          {rows.map(tx => <TxRow key={tx.id} tx={tx} flash={tx.id === flashId} extraClass={tx.id === highlightId ? 'row-highlight' : ''} onEdit={onEdit} order={order} {...selProps(tx)} />)}
         </tbody>
       );
     }
@@ -139,7 +139,7 @@
         const isLast = ri === g.rows.length - 1;
         out.push(
           <TxRow key={tx.id} tx={tx} flash={tx.id === flashId} onEdit={onEdit} order={order} {...selProps(tx)}
-            extraClass={(ri % 2 === 1 ? 'row-alt' : '') + (isLast ? ' week-last' : '')} />
+            extraClass={(ri % 2 === 1 ? 'row-alt' : '') + (isLast ? ' week-last' : '') + (tx.id === highlightId ? ' row-highlight' : '')} />
         );
       });
     });
@@ -185,7 +185,9 @@
         : Promise.resolve();
       Promise.all([loadCats, loadPayers, loadInstitutions, loadAccounts])
         .then(() => window.HL_SPENDING_API.list({ creditPaymentId: statementFilter }))
-        .then(data => { if (alive) { setRows(data); setLoadError(null); } })
+        // Merge, don't replace: the month / account fetches below can land first and their rows (e.g. a deep-linked
+        // month older than this 200-row page) would otherwise be wiped when this slower call returns.
+        .then(data => { if (alive) { setRows(prev => { const ids = new Set(data.map(r => r.id)); return [...data, ...prev.filter(r => !ids.has(r.id))]; }); setLoadError(null); } })
         .catch(err => { if (alive) setLoadError(err.message || 'Failed to load'); })
         .finally(() => { if (alive) setLoading(false); });
       // Independent of the (capped) rows load above -- these back the Statement
@@ -212,6 +214,9 @@
     // was left over from browsing Spending itself).
     const FILTERS_KEY = 'hl-spending-filters';
     const savedFilters = React.useMemo(() => {
+      // A deep link to one row (?highlight=) or one month must not be hidden by filters left over from earlier
+      // browsing (a stale search, or the default that hides Wire Transfers), so it starts from a clean slate.
+      if (URLP.has('highlight') || URLP.has('month') || URLP.has('account')) return { cat: 'all' };
       try { return JSON.parse(localStorage.getItem(FILTERS_KEY) || '{}'); } catch (e) { return {}; }
     }, []);
     const [month, setMonth] = React.useState(() => { const m = URLP.has('month') ? +URLP.get('month') : (savedFilters.month ?? NaN); return (m >= 0 && m <= 11) ? m : CURRENT_MONTH; });   // 0-indexed
@@ -223,7 +228,10 @@
     // of the initial Spending view prevents transfers from inflating everyday spend.
     const [cat, setCat] = React.useState(savedFilters.cat || DEFAULT_CATEGORY_FILTER);
     const [source, setSource] = React.useState(savedFilters.source || 'all');
-    const [paymentSource, setPaymentSource] = React.useState(savedFilters.paymentSource || 'all');
+    const [paymentSource, setPaymentSource] = React.useState(URLP.get('account') || savedFilters.paymentSource || 'all');
+    // The Period is a default view, not a requirement: clear it (x next to the month) to see every period. A deep link
+    // can ask for that with ?period=all; stepping the month brings the period back.
+    const [periodOn, setPeriodOn] = React.useState(URLP.get('period') === 'all' ? false : (URLP.has('month') || URLP.has('account') ? true : (savedFilters.periodOn !== false)));
     // Filter by which ekstre (CreditPayment/Statement) a row is linked to.
     // Value shape mirrors calendar-component.jsx's stmtKey: 'cp:<id>' | 'st:<id>'.
     const [stmtSource, setStmtSource] = React.useState(savedFilters.stmtSource || 'all');
@@ -277,6 +285,34 @@
       return () => { alive = false; };
     }, [month, year]);
 
+    // No period: pull every page (for the selected payment source when one is set) so "all periods" really is all.
+    React.useEffect(() => {
+      if (periodOn) return;
+      let alive = true;
+      window.HL_SPENDING_API.listAll(paymentSource !== 'all' ? { paymentMethod: paymentSource } : {}).then(data => {
+        if (!alive) return;
+        setRows(prev => {
+          const known = new Set(prev.map(r => r.id));
+          const fresh = data.filter(r => !known.has(r.id));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+      }).catch(() => { /* non-fatal */ });
+      return () => { alive = false; };
+    }, [periodOn, paymentSource]);
+
+    // Deep link ?account=<key> without a month: open on that account's latest activity (a defined period, still clearable).
+    React.useEffect(() => {
+      const acc = URLP.get('account');
+      if (!acc || URLP.has('month') || URLP.get('period') === 'all') return;
+      let alive = true;
+      window.HL_SPENDING_API.list({ paymentMethod: acc, limit: 1 }).then(data => {
+        if (!alive || !data.length) return;
+        const [y, m] = data[0].date.split('-').map(Number);
+        setYear(y); setMonth(m - 1);
+      }).catch(() => { /* keeps the current month */ });
+      return () => { alive = false; };
+    }, []);
+
     const [search, setSearch] = React.useState(savedFilters.search || '');
 
     // Persist every filter (including Period) so a refresh restores the exact
@@ -286,10 +322,10 @@
     React.useEffect(() => {
       try {
         localStorage.setItem(FILTERS_KEY, JSON.stringify({
-          month, year, type, payer, payingFor, cat, source, paymentSource, stmtSource, search,
+          month, year, periodOn, type, payer, payingFor, cat, source, paymentSource, stmtSource, search,
         }));
       } catch (e) { /* private browsing / storage full -- filters just won't survive a refresh */ }
-    }, [month, year, type, payer, payingFor, cat, source, paymentSource, stmtSource, search]);
+    }, [month, year, periodOn, type, payer, payingFor, cat, source, paymentSource, stmtSource, search]);
 
     const [sort, setSort] = React.useState({ col: 'date', dir: 'desc' });
     const [page, setPage] = React.useState(1);
@@ -318,7 +354,7 @@
     React.useEffect(() => {
       const h = URLP.get('highlight');
       if (!h) return;
-      setFlashId(h);
+      setFlashId(Number(h) || h);   // ids are numbers; a string never matched, so the row never flashed
       const id = setTimeout(() => setFlashId(null), 2000);
       return () => clearTimeout(id);
     }, []);
@@ -344,7 +380,7 @@
       // statement-filter behavior (calendar-component.jsx's buildEvents()).
       const stmtActive = stmtSource !== 'all';
       return rows.filter(r => {
-        if (!stmtActive && !r.date.startsWith(prefix)) return false;
+        if (!stmtActive && periodOn && !r.date.startsWith(prefix)) return false;
         if (type !== 'all' && r.type !== type) return false;
         if (payer !== 'all' && r.payer !== payer) return false;
         if (payingFor !== 'all' && r.payingFor !== payingFor) return false;
@@ -360,7 +396,7 @@
         if (search.trim() && !trFold(r.desc).includes(trFold(search.trim()))) return false;
         return true;
       });
-    }, [rows, month, year, type, payer, payingFor, cat, paymentSource, source, stmtSource, search]);
+    }, [rows, month, year, periodOn, type, payer, payingFor, cat, paymentSource, source, stmtSource, search]);
 
     // ── sort ──
     const sorted = React.useMemo(() => {
@@ -376,6 +412,30 @@
       });
       return arr;
     }, [filtered, sort]);
+
+    // A deep link (?highlight=<id>) opens on the page that holds that row, then flashes it.
+    const highlightDone = React.useRef(false);
+    const [hlId, setHlId] = React.useState(null);
+    React.useEffect(() => {
+      const h = Number(URLP.get('highlight'));
+      if (!h || highlightDone.current) return;
+      const idx = sorted.findIndex(r => r.id === h);
+      if (idx < 0) return;
+      highlightDone.current = true;
+      setPage(Math.floor(idx / perPage) + 1);
+      setFlashId(h);
+      setHlId(h);   // stays highlighted until the user clicks somewhere
+      setTimeout(() => setFlashId(null), 2500);
+    }, [sorted, perPage]);
+
+    // Keep the deep-linked row in view, and drop its highlight on the next click.
+    React.useEffect(() => {
+      if (hlId == null) return;
+      const t = setTimeout(() => { const el = document.querySelector('.row-highlight'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 150);
+      const clear = () => setHlId(null);
+      const arm = setTimeout(() => document.addEventListener('mousedown', clear, { once: true }), 600);
+      return () => { clearTimeout(t); clearTimeout(arm); document.removeEventListener('mousedown', clear); };
+    }, [hlId, page]);
 
     const total = sorted.length;
     const pages = Math.max(1, Math.ceil(total / perPage));
@@ -510,7 +570,7 @@
               </div>
             </div>
             <FilterBar
-              month={month} year={year} onMonthStep={monthStep}
+              month={month} year={year} onMonthStep={d => { setPeriodOn(true); monthStep(d); }} periodOn={periodOn} onPeriodClear={() => setPeriodOn(false)}
               type={type} setType={setType} payer={payer} setPayer={setPayer}
               payingFor={payingFor} setPayingFor={setPayingFor}
               cat={cat} setCat={setCat}
@@ -571,7 +631,7 @@
                     ))}
                   </tr>
                 </thead>
-                <TableBody rows={pageRows} colCount={orderKeys.length + 1} flashId={flashId} order={orderKeys}
+                <TableBody rows={pageRows} colCount={orderKeys.length + 1} flashId={flashId} highlightId={hlId} order={orderKeys}
                   grouped={t.groupByWeek && sort.col === 'date'} month={month} year={year} onEdit={onEditTx}
                   selectable selectedSet={selected} onToggleSelect={toggleSelect}
                   collapsedWeeks={collapsedWeeks} onToggleWeek={toggleWeek} />

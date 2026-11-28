@@ -9,6 +9,14 @@
   // Shared here (rather than duplicated per file) so every diacritic-tolerant
   // search/match in the app folds identically.
   const TR_FOLD_MAP = { 'ı': 'i', 'İ': 'i', 'i': 'i', 'I': 'i', 'ş': 's', 'Ş': 's', 'ğ': 'g', 'Ğ': 'g', 'ü': 'u', 'Ü': 'u', 'ö': 'o', 'Ö': 'o', 'ç': 'c', 'Ç': 'c', 'â': 'a' };
+  // SQL-LIKE style keyword match on a folded description: case/Turkish-insensitive substring, where `%` or `*` stands
+  // for any run of characters ("GOOGLE%ONE" matches "GOOGLE*ONE 14M"). `kw` must already be trFold()-ed.
+  function kwMatch(descFolded, kw) {
+    if (!kw) return false;
+    if (!/[%*]/.test(kw)) return descFolded.includes(kw);
+    const re = kw.split(/[%*]+/).map(p => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+    return new RegExp(re).test(descFolded);
+  }
   function trFold(s) {
     return String(s || '').split('').map(ch => TR_FOLD_MAP[ch] || ch).join('').toUpperCase();
   }
@@ -203,5 +211,5 @@
     );
   }
 
-  Object.assign(window, { PayerBadge, PayingForCell, CategoryCell, AmountCell, ConvCell, PaymentMethodCell, TxRow, trFold });
+  Object.assign(window, { PayerBadge, PayingForCell, CategoryCell, AmountCell, ConvCell, PaymentMethodCell, TxRow, trFold, kwMatch });
 })();

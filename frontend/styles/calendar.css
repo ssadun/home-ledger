@@ -13,7 +13,18 @@
 /* Payment-method filter row (top of card) */
 .cal-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--border)}
 .cal-filter .filter-label{margin:0}
-.cal-filter .select-wrap{flex:1;min-width:150px}
+.cal-filter .select-wrap{flex:1;min-width:0}
+.cal-filter-item{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px}
+.cal-filter{flex-wrap:nowrap;border-bottom:0;padding-bottom:0}
+/* Search: a magnifier at the right end of the filter row; opening it grows the box leftwards over the selects */
+.cal-filter-has-search{position:relative;padding-right:46px}
+.cal-search-box{position:absolute;right:0;top:0;bottom:0;width:36px;display:flex;flex-direction:row-reverse;align-items:center;overflow:hidden;background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius);transition:width .22s ease}
+.cal-search-box.open{width:100%;border-color:var(--border2)}
+.cal-search-btn{flex:0 0 34px;height:100%;display:flex;align-items:center;justify-content:center;background:none;border:0;color:var(--muted);cursor:pointer}
+.cal-search-box.open .cal-search-btn{color:var(--text)}
+.cal-search-input{flex:1;min-width:0;height:100%;background:none;border:0;outline:0;color:var(--text);font:inherit;font-size:13px;padding:0 4px 0 12px;opacity:0;pointer-events:none;transition:opacity .15s}
+.cal-search-box.open .cal-search-input{opacity:1;pointer-events:auto}
+.cal-search-clear{flex:0 0 28px;height:100%;display:flex;align-items:center;justify-content:center;background:none;border:0;color:var(--muted);cursor:pointer}
 .cal-filter .sel{width:100%}
 
 /* Header with month nav */
@@ -185,4 +196,27 @@
   .cal-settled-row{padding:7px 9px;gap:8px}
   .cal-settled-desc,.cal-settled-amt{font-size:11px}
   .cal-settled-date{font-size:9px}
+}
+
+/* Search results list (left card) */
+.cal-results{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius);max-height:260px;overflow-y:auto}
+.cal-results-head{padding:7px 12px;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);position:sticky;top:0;background:var(--bg3)}
+.cal-results-empty{padding:12px;font-size:12px;color:var(--muted)}
+.cal-result-row{display:flex;align-items:center;gap:10px;padding:7px 12px;background:none;border:0;border-bottom:1px solid var(--border);color:var(--text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer}
+.cal-result-row:last-child{border-bottom:0}
+.cal-result-row:hover,.cal-result-row.on{background:var(--bg2)}
+.cal-result-date{flex:0 0 38px;color:var(--muted);font-variant-numeric:tabular-nums}
+.cal-result-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal-result-amt{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.cal-result-amt.income{color:var(--green)}.cal-result-amt.expense{color:var(--red)}
+/* the selected day stays highlighted via .selected; no extra focus ring on mouse click */
+.cal-day:focus:not(:focus-visible){outline:none}
+.cal-search-input::placeholder{color:var(--search-placeholder);opacity:1}
+
+/* Desktop: the right column is exactly as tall as the left one (calendar); a long list scrolls inside the detail panel */
+@media (min-width:921px){
+  .cal-col-right{position:relative;min-height:320px;align-self:stretch}   /* the grid is align-items:start; stretch = same height as the calendar column */
+  .cal-col-inner{position:absolute;inset:0;display:flex;flex-direction:column;gap:14px;min-height:0}
+  .cal-col-inner .cal-detail{flex:1;min-height:0;overflow:hidden}
+  .cal-col-inner .cal-events-list{min-height:0}
 }

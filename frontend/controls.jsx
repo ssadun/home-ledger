@@ -136,7 +136,7 @@
   }
 
   // ── Filter bar ──────────────────────────────────────────────────────────
-  function FilterBar({ month, year, onMonthStep, type, setType, payer, setPayer, payingFor, setPayingFor, cat, setCat, paymentSource, setPaymentSource, paymentSourceOptions, source, setSource, search, setSearch, statementFilter, onClearStatementFilter, stmtSource, setStmtSource, stmtSourceOptions, onAdd, onScan, extra, popActions }) {
+  function FilterBar({ month, year, onMonthStep, periodOn, onPeriodClear, type, setType, payer, setPayer, payingFor, setPayingFor, cat, setCat, paymentSource, setPaymentSource, paymentSourceOptions, source, setSource, search, setSearch, statementFilter, onClearStatementFilter, stmtSource, setStmtSource, stmtSourceOptions, onAdd, onScan, extra, popActions }) {
     const [open, setOpen] = React.useState(false);
     const [draft, setDraft] = React.useState({ type, payer, payingFor, cat, paymentSource: paymentSource || 'all', source, stmtSource: stmtSource || 'all' });
     const anchorRef = React.useRef(null);
@@ -200,8 +200,11 @@
             <span className="filter-label"><Icon name="calendar" size={11} />Period</span>
             <div className="month-step">
               <button id="filter-period-prev-btn" className="ms-btn" onClick={() => onMonthStep(-1)} title="Previous month"><Icon name="chevron-left" size={14} /></button>
-              <span className="ms-label"><Icon name="calendar-days" size={13} />{MONTHS[month]} {year}</span>
+              <span className="ms-label"><Icon name="calendar-days" size={13} />{periodOn === false ? 'All periods' : MONTHS[month] + ' ' + year}</span>
               <button id="filter-period-next-btn" className="ms-btn" onClick={() => onMonthStep(1)} title="Next month"><Icon name="chevron-right" size={14} /></button>
+              {onPeriodClear && periodOn !== false && (
+                <button id="filter-period-clear-btn" className="ms-btn" onClick={onPeriodClear} title="Show every period"><Icon name="x" size={13} /></button>
+              )}
             </div>
           </div>
 
@@ -386,6 +389,20 @@
       if (!v.ok) return;
       onSave({ ...initial, date: f.date, payer: f.payer, payingFor: f.payingFor, cat: f.cat, desc: f.desc.trim(), type: f.type, cur: f.cur, amt: amtNum, paymentMethod: f.paymentMethod, tryV, usdV });
     }
+    // Same week buckets as the Spending / Account Activity lists: days 1-7 = Week 1, 8-14 = Week 2, ...
+    const weekHint = (() => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f.date || '');
+      if (!m) return '';
+      const y = +m[1], mo = +m[2] - 1, wk = Math.ceil(+m[3] / 7), last = new Date(y, mo + 1, 0).getDate();
+      return 'Week ' + wk + ' \u00b7 ' + MONTHS[mo].slice(0, 3) + ' ' + ((wk - 1) * 7 + 1) + '\u2013' + Math.min(wk * 7, last);
+    })();
+    const linkedAcct = editing && initial.paymentMethod && window.ACCOUNTS_DATA
+      ? window.ACCOUNTS_DATA.ACCOUNTS.find(a => a.id === initial.paymentMethod) : null;
+    const acctHref = linkedAcct ? 'Account Activity.html?account=' + encodeURIComponent(linkedAcct.id)
+      + (/^(\d{4})-(\d{2})-/.test(initial.date || '') ? '&year=' + initial.date.slice(0, 4) + '&month=' + Number(initial.date.slice(5, 7)) : '') : '';
+    // "View Transaction" opens the Spending list on this transaction's month, on its page, with the row highlighted.
+    const viewTxHref = editing && initial.id && /^(\d{4})-(\d{2})-/.test(initial.date || '')
+      ? 'Spending.html?month=' + (Number(initial.date.slice(5, 7)) - 1) + '&year=' + initial.date.slice(0, 4) + '&highlight=' + initial.id : '';
     const paymentAccounts = (window.ACCOUNTS_DATA ? window.ACCOUNTS_DATA.ACCOUNTS : []).filter(a => (['credit','debit','cash'].includes(a.type) || (a.type === 'bank' && a.showInPaymentMethod)) && (!window.HL_ACCOUNTS_API.isCardExpired(a) || a.id === (initial && initial.paymentMethod)));
     const pmGroups = [
       { label: 'Credit Cards',    type: 'credit', icon: 'credit-card' },
@@ -430,6 +447,7 @@
               <div className="form-field">
                 <span className="field-label">Date</span>
                 <DateInput id="tx-modal-date-input" className="field-input" value={f.date} onChange={(e) => set('date', e.target.value)} />
+                {weekHint && <small id="tx-modal-week" className="field-hint">{weekHint}</small>}
               </div>
               <div className={"form-field" + (invalid.cat ? ' field-invalid' : '')}>
                 <span className="field-label">Category<span className="field-required-mark">*</span></span>
@@ -485,6 +503,25 @@
                period window at import/statement time, not set by hand here.
                Placed last: it's supplementary provenance info, not something the
                user edits, so it shouldn't compete with the actual form fields. */}
+            {linkedAcct && (
+              <div className="form-field full">
+                <span className="field-label">Account</span>
+                <a id="tx-modal-account-link" className="src-rec-link" href={acctHref} title="Open this account's activity">
+                  <Icon name="landmark" size={13} />
+                  <span className="src-rec-name">{[linkedAcct.institution && linkedAcct.institution !== '\u2013' ? linkedAcct.institution : '', linkedAcct.name].filter(Boolean).join(' \u00b7 ')}</span>
+                  <Icon name="arrow-right" size={12} />
+                </a>
+              </div>
+            )}
+            {viewTxHref && (
+              <div className="form-field full">
+                <a id="tx-modal-view-transaction-link" className="src-rec-link" href={viewTxHref} title="Show this transaction in the Spending list">
+                  <Icon name="receipt" size={13} />
+                  <span className="src-rec-name">View Transaction</span>
+                  <Icon name="arrow-right" size={12} />
+                </a>
+              </div>
+            )}
             {editing && initial.statementLabel && (
               <div className="form-field full">
                 <span className="field-label">Statement</span>

@@ -89,6 +89,9 @@ th.sorted .sort-arrow{opacity:1;color:var(--accent)}
 .list-btn.red{color:var(--red);border-color:color-mix(in srgb, var(--red) 45%, transparent)}
 .list-btn.red:hover{background:color-mix(in srgb, var(--red) 14%, transparent);border-color:var(--red)}
 .row-flash{animation:rowFlash 1.4s ease}
+/* Deep-linked row: stays highlighted until the next click */
+.row-highlight td{background:color-mix(in srgb, var(--accent) 16%, transparent)!important}
+.row-highlight td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 @keyframes rowFlash{0%{background:color-mix(in srgb, var(--accent) 18%, transparent)}100%{background:transparent}}
 
 /* empty state */

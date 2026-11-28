@@ -235,6 +235,49 @@ def create_statement_mapping(
     return row
 
 
+@router.post("/remap")
+def remap_imported(
+    payload: dict,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Re-run the current mappings over already-imported transactions, one batch per call so the UI can show progress.
+
+    payload: {offset, limit}. Only DESCRIPTION rules can run again: the bank's Etiket tag is not stored on a
+    transaction, so a row whose category came from a tag keeps it unless a description rule now matches. Rows that
+    match nothing are left exactly as they are (the importer's fallbacks -- Shopping, Wire Transfer -- are NOT re-applied).
+    Returns {total, next_offset, changed, done}."""
+    import app.services.bank_import as bi
+    from app.models import Transaction, Account, TransactionType
+
+    offset = max(int(payload.get("offset") or 0), 0)
+    limit = min(max(int(payload.get("limit") or 300), 1), 1000)
+    bi.load_etiket_map(db)
+    bi._OWN_NAMES = [bi._fold(current_user.full_name).strip()] if current_user.full_name and current_user.full_name.strip() else []
+
+    base = db.query(Transaction).filter(Transaction.owner_id == current_user.id, Transaction.note == "banka_import")
+    total = base.count()
+    rows = base.order_by(Transaction.id).offset(offset).limit(limit).all()
+    acct_type = {a.account_key: a.type for a in db.query(Account).filter(Account.owner_id == current_user.id).all()}
+
+    changed = 0
+    for t in rows:
+        desc = t.description or ""
+        _, cat = bi._cc_classify(desc)
+        if cat is None and acct_type.get(t.payment_method) in ("bank", "overdraft") and bi._is_own_transfer(desc):
+            cat = "wire-transfer"
+        if cat is None:
+            cat = bi._statement_mapping_category(None, desc)
+            if cat == "credit-card-payment" and t.type == TransactionType.income:
+                cat = None   # the funding leg of a card payment is not a card payment (same rule as the importer)
+        if cat and cat != t.category_key:
+            t.category_key = cat
+            changed += 1
+    db.commit()
+    next_offset = offset + len(rows)
+    return {"total": total, "next_offset": next_offset, "changed": changed, "done": next_offset >= total}
+
+
 @router.patch("/{mapping_id}", response_model=StatementMappingOut)
 def update_statement_mapping(
     mapping_id: int,

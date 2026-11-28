@@ -2861,6 +2861,14 @@ def parse_bank_file(content: bytes, filename: str, bank_hint: str = "auto", db=N
 # Veritabanına kayıt
 # ─────────────────────────────────────────────────────────────────────────────
 
+def default_paying_for(db, owner_id: int) -> str:
+    """Who a transaction is "for" when nobody said: the owner's first name (Sadun)."""
+    from app.models import User
+    u = db.query(User).filter(User.id == owner_id).first()
+    parts = (u.full_name or "").split() if u else []
+    return parts[0] if parts else "Sadun"
+
+
 def import_transactions(
     db: Session,
     owner_id: int,
@@ -2883,6 +2891,7 @@ def import_transactions(
     source_filename: the original uploaded statement's filename, stamped onto every
     row it creates so the UI can show provenance (e.g. Account Activity's detail modal).
     """
+    default_pf = default_paying_for(db, owner_id)
     from datetime import date as date_type
     from app.models import Account, Transaction as Tx, TransactionType, Currency
     from app.routers.transactions import _apply_rates
@@ -3082,7 +3091,7 @@ def import_transactions(
                 category_key=category_key,
                 payment_method=payment_method,
                 payer=row.get("payer"),
-                paying_for=row.get("paying_for"),
+                paying_for=row.get("paying_for") or default_pf,
                 credit_payment_id=credit_payment_id,
                 settles_credit_payment_id=settles_cp_id,
                 settles_account_key=settles_key,

@@ -87,7 +87,18 @@
       if (!res.ok && res.status !== 404) throw new Error('Failed to delete recurring (' + res.status + ')');
       return true;
     }
-    return { list, create, update, remove };
+    // Real transactions per recurring item ({rec_id: [tx]}) for the Linked Transactions tab; mapped to the row
+    // shape that tab already renders (desc / cat / cur / amt).
+    async function links() {
+      const res = await api()('/api/recurring/links', { method: 'GET' });
+      if (!res.ok) throw new Error('Failed to load linked transactions (' + res.status + ')');
+      const raw = await res.json(), out = {};
+      Object.keys(raw).forEach(id => {
+        out[id] = raw[id].map(t => ({ id: t.id, date: t.date, desc: t.description || '', cat: t.category_key || 'shopping', type: t.type, cur: t.currency, amt: t.amount, pm: t.payment_method || '' }));
+      });
+      return out;
+    }
+    return { list, create, update, remove, links };
   }
 
   // Empty placeholders so the many guarded `window.RECURRING_DATA?.…` reads across

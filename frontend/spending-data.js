@@ -78,6 +78,7 @@
     if (opts.qDesc) params.set('q_desc', opts.qDesc);
     if (opts.creditPaymentId != null) params.set('credit_payment_id', String(opts.creditPaymentId));
     if (opts.statementId != null) params.set('statement_id', String(opts.statementId));
+    if (opts.paymentMethod) params.set('payment_method', opts.paymentMethod);
     const res = await api()('/api/transactions/?' + params.toString(), { method: 'GET' });
     if (!res.ok) throw new Error('Failed to load transactions (' + res.status + ')');
     const data = await res.json();

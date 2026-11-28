@@ -31,7 +31,7 @@
     accent: 'var(--theme-accent)',
     layout: 'table',
     zebra: true,
-    showEnded: true,
+    showDisabled: false,
     groupByWeek: true,
   };
 
@@ -330,6 +330,7 @@
   function App() {
     const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
     const [items, setItems] = React.useState([]);
+    const [, setLinksVersion] = React.useState(0);   // re-render once linked transactions arrive
 
     // Load all recurring items from the backend on mount.
     // Accounts hydrate ACCOUNTS_DATA.ACCOUNTS in place so the modal's Payment Method
@@ -361,6 +362,8 @@
       Promise.all([loadCats, loadPayers, loadAccounts])
         .then(() => window.HL_RECURRING_API.list())
         .then(data => { if (alive) setItems(data); })
+        .then(() => window.HL_RECURRING_API.links())
+        .then(map => { if (alive) { Object.assign(window.RECURRING_DATA.REC_TX_MAP, map); setLinksVersion(v => v + 1); } })
         .catch(() => {});
       return () => { alive = false; };
     }, []);
@@ -401,7 +404,8 @@
     const filtered = React.useMemo(() => {
       return items.filter(r => {
         if (status !== 'all' && r.status !== status) return false;
-        if (!t.showEnded && r.status === 'ended') return false;
+        // Disabled (paused / ended) items are filtered out unless the Status filter asks for them or the tweak is on.
+        if (status === 'all' && !t.showDisabled && r.status !== 'active') return false;
         if (cat !== 'all' && r.cat !== cat) return false;
         if (payer !== 'all' && r.payer !== payer) return false;
         if (payingFor !== 'all' && r.payingFor !== payingFor) return false;
@@ -409,7 +413,7 @@
         if (search.trim() && !r.name.toLowerCase().includes(search.trim().toLowerCase()) && !r.desc.toLowerCase().includes(search.trim().toLowerCase())) return false;
         return true;
       });
-    }, [items, status, cat, search, payer, payingFor, frequency, t.showEnded]);
+    }, [items, status, cat, search, payer, payingFor, frequency, t.showDisabled]);
 
     // ── Sort ──
     const sorted = React.useMemo(() => {
@@ -677,8 +681,8 @@
             onChange={v => setTweak('zebra', v)} />
           <TweakToggle label="Group By Week" value={t.groupByWeek}
             onChange={v => setTweak('groupByWeek', v)} />
-          <TweakToggle label="Show Ended Items" value={t.showEnded}
-            onChange={v => setTweak('showEnded', v)} />
+          <TweakToggle label="Show Disabled Items" value={t.showDisabled}
+            onChange={v => setTweak('showDisabled', v)} />
         </TweaksPanel>
       </div>
     );
