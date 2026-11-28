@@ -27,6 +27,7 @@
       payer: row.payer || 'Sadun',
       payingFor: row.paying_for || '–',       // '–' = N/A
       cat: row.category_key || 'shopping',
+      note: row.note || '',
       desc: row.description || '',
       type: row.type,                              // 'income' | 'expense'
       cur: row.currency,

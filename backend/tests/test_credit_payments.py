@@ -452,6 +452,36 @@ def test_relink_spendings_does_not_touch_settles_credit_payment_id(api):
     assert reloaded_settling.credit_payment_id is None
 
 
+def test_relink_spendings_claims_a_linked_virtual_cards_spending_but_not_a_strangers(api):
+    """A sanal kart has no ekstre: its spending is billed on the parent card's Card Payment,
+    while an unrelated card (not hung off the parent) must stay out of it."""
+    client, db, current, user1, user2 = api
+    parent = _card(user1.id, "acc-card")
+    virtual = _card(user1.id, "acc-virtual")
+    stranger = _card(user1.id, "acc-other")
+    virtual.linked_key = "acc-card"
+    db.add_all([parent, virtual, stranger])
+    db.commit()
+    db.refresh(parent)
+
+    cp = _payment(user1.id, parent)
+    db.add(cp)
+    own = _tx(user1.id, None, "own")
+    via_virtual = _tx(user1.id, None, "via virtual")
+    via_virtual.payment_method = "acc-virtual"
+    other = _tx(user1.id, None, "other card")
+    other.payment_method = "acc-other"
+    db.add_all([own, via_virtual, other])
+    db.commit()
+    db.refresh(cp)
+
+    _relink_spendings(db, cp)
+
+    db.expire_all()
+    linked = {t.description: t.credit_payment_id for t in db.query(Transaction).all()}
+    assert linked == {"own": cp.id, "via virtual": cp.id, "other card": None}
+
+
 # -- Group 4: CreditPaymentOut settlement fields -----------------------------------
 
 def test_serialize_reports_paid_state_for_fully_settling_transaction(api):

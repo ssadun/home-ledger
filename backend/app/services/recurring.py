@@ -113,7 +113,8 @@ def roll_forward_due_dates(db: Session, owner_id: Optional[int] = None) -> int:
     advances from the un-deferred anchor date each step (not the
     weekend-adjusted one) so a deferred last-day-of-month due date can't
     skip a month. Items past ``end_date`` are left alone rather than
-    advanced beyond their lifetime."""
+    advanced beyond their lifetime -- instead their ``status``/``is_active``
+    are flipped to ``ended`` below, once their end date has actually passed."""
     today = date.today()
     q = db.query(RecurringExpense).filter(
         RecurringExpense.status == "active",
@@ -145,6 +146,21 @@ def roll_forward_due_dates(db: Session, owner_id: Optional[int] = None) -> int:
             # read path: we only ever advance a `next_due` that is in the past, and the
             # advance leaves it in the future, so an occurrence is counted exactly once.
             apply_recurring_occurrences(db, rec, occurrences)
+
+    # An active item whose end_date has already passed has nothing left to
+    # roll forward -- deactivate it instead of leaving it lingering as "active"
+    # with a stale due date.
+    ended_q = db.query(RecurringExpense).filter(
+        RecurringExpense.status == "active",
+        RecurringExpense.end_date.isnot(None),
+        RecurringExpense.end_date < today,
+    )
+    if owner_id is not None:
+        ended_q = ended_q.filter(RecurringExpense.owner_id == owner_id)
+    for rec in ended_q.all():
+        rec.status = "ended"
+        rec.is_active = False
+        updated += 1
 
     # Correct future monthly dates that were previously saved from the modal's
     # start date instead of the record's payment day.

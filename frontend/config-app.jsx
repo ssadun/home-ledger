@@ -95,7 +95,7 @@
     'phone', 'smartphone', 'laptop', 'monitor', 'tv', 'gamepad-2', 'music', 'clapperboard',
     'book', 'graduation-cap', 'briefcase', 'dumbbell', 'heart-pulse', 'stethoscope', 'pill', 'baby',
     'dog', 'leaf', 'wrench', 'hammer', 'paintbrush', 'scissors', 'tag', 'receipt',
-    'credit-card', 'wallet', 'banknote', 'piggy-bank', 'landmark', 'coins', 'trending-up', 'percent',
+    'package', 'credit-card', 'wallet', 'banknote', 'piggy-bank', 'landmark', 'coins', 'trending-up', 'percent',
   ];
 
   // ── Sample currency rate history ────────────────────────────────────────

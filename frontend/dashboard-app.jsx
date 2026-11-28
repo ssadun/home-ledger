@@ -278,20 +278,26 @@
       m++;
       if (m > 11) { m = 0; y++; }
     }
-    const flowByKey = {};
-    months.forEach(row => { flowByKey[row.key] = 0; });
+    const flowByKey = {}, spendByKey = {}, salaryByKey = {};
+    months.forEach(row => { flowByKey[row.key] = 0; spendByKey[row.key] = 0; salaryByKey[row.key] = 0; });
     txList.forEach(tx => {
       const key = String(tx.date || '').slice(0, 7);
       if (!(key in flowByKey)) return;
       const amount = Number(tx.tryV) || 0;
-      if (tx.type === 'income') flowByKey[key] += amount;
-      else if (tx.type === 'expense') flowByKey[key] -= amount;
+      if (tx.type === 'income') { flowByKey[key] += amount; if (tx.cat === 'salary') salaryByKey[key] += amount; }
+      else if (tx.type === 'expense') {
+        flowByKey[key] -= amount;
+        // "spending" excludes money merely moved between own accounts / card settlements
+        if (tx.cat !== 'wire-transfer' && tx.cat !== 'credit-card-payment') spendByKey[key] += amount;
+      }
     });
     let worth = currentNetWorth;
     for (let i = months.length - 1; i >= 0; i--) {
       const flow = flowByKey[months[i].key] || 0;
       months[i].netWorth = worth;
       months[i].netFlow = flow;
+      months[i].spend = spendByKey[months[i].key] || 0;
+      months[i].salary = salaryByKey[months[i].key] || 0;
       worth -= flow;
     }
     return months;
@@ -315,7 +321,7 @@
     const ySteps = [0, 0.25, 0.5, 0.75, 1].map(f => minVal + (maxVal - minVal) * f);
 
     return (
-      <div className="dash-widget dash-widget-full">
+      <div className="dash-widget">
         <div className="dash-widget-head">
           <Icon name={icon || 'line-chart'} size={15} />
           <span className="dash-widget-title">{title}</span>
@@ -350,6 +356,127 @@
             ))}
           </svg>
         </div>
+      </div>
+    );
+  }
+
+  // Last-12-months total assets (line, left axis) vs spending (bars, right axis).
+  // shortcut: past assets are back-calculated from today's balance minus each month's net flow (same as Net Worth Trend), not from stored snapshots.
+  function AssetsVsSpendChart({ data, title, icon, selKey, onSelect }) {
+    if (!data || data.length === 0) return null;
+    const w = 580, h = 230, pl = 62, pr = 52, py = 24;
+    const innerW = w - pl - pr, innerH = h - py * 2;
+    const worth = data.map(d => Number(d.netWorth) || 0);
+    const spend = data.map(d => Number(d.spend) || 0);
+    let wMin = Math.min(...worth), wMax = Math.max(...worth);
+    if (wMin === wMax) { wMin -= 1; wMax += 1; }
+    const wPad = (wMax - wMin) * 0.12; wMin -= wPad; wMax += wPad;
+    const salary = data.map(d => Number(d.salary) || 0);
+    const sMax = Math.max(...spend, ...salary, 1) * 1.15;
+    const slot = innerW / data.length;
+    const xOf = i => pl + slot * (i + 0.5);
+    const yW = v => py + innerH - ((v - wMin) / (wMax - wMin)) * innerH;
+    const yS = v => py + innerH - (v / sMax) * innerH;
+    const line = data.map((d, i) => (i === 0 ? 'M' : 'L') + xOf(i).toFixed(1) + ',' + yW(d.netWorth).toFixed(1)).join(' ');
+    const steps = [0, 0.25, 0.5, 0.75, 1];
+    const short = v => { const a = Math.abs(v); const t = a >= 1e6 ? (a / 1e6).toFixed(1) + 'M' : a >= 1e3 ? Math.round(a / 1e3) + 'K' : String(Math.round(a)); return (v < 0 ? '−₺' : '₺') + t; };
+    return (
+      <div className="dash-widget">
+        <div className="dash-widget-head">
+          <Icon name={icon || 'line-chart'} size={15} />
+          <span className="dash-widget-title">{title}</span>
+          <div className="dash-widget-legend">
+            <span className="dash-wl-item"><span className="dash-wl-dot" style={{ background: 'var(--accent)' }} />Total Assets</span>
+            <span className="dash-wl-item"><span className="dash-wl-dot" style={{ background: 'var(--red)' }} />Spending</span>
+            <span className="dash-wl-item"><span className="dash-wl-dot" style={{ background: 'var(--green)' }} />Salary</span>
+          </div>
+        </div>
+        <div className="dash-cum-wrap">
+          <svg viewBox={'0 0 ' + w + ' ' + h} className="dash-cum-svg" preserveAspectRatio="none">
+            {steps.map((f, i) => {
+              const y = py + innerH - f * innerH;
+              return (
+                <React.Fragment key={i}>
+                  <line x1={pl} y1={y} x2={w - pr} y2={y} stroke="var(--border)" strokeWidth="1" />
+                  <text x={pl - 6} y={y + 3} textAnchor="end" fontSize="9" fill="var(--accent)" fontFamily="var(--font-sans)">{short(wMin + (wMax - wMin) * f)}</text>
+                  <text x={w - pr + 6} y={y + 3} textAnchor="start" fontSize="9" fill="var(--muted)" fontFamily="var(--font-sans)">{short(sMax * f)}</text>
+                </React.Fragment>
+              );
+            })}
+            {data.map((d, i) => (
+              <g key={d.key} style={onSelect ? { cursor: 'pointer' } : undefined} onClick={onSelect ? () => onSelect(d.key) : undefined}>
+                <rect x={pl + slot * i} y={py} width={slot} height={innerH + py} fill={d.key === selKey ? 'var(--accent)' : 'transparent'} opacity={d.key === selKey ? 0.1 : 1} />
+                <rect x={xOf(i) - slot * 0.3} y={yS(d.spend)} width={slot * 0.28} height={py + innerH - yS(d.spend)} rx="2" fill="var(--red)" opacity="0.6">
+                  <title>{d.label + ' ' + d.year + ' spending: ' + netWorthLabel(d.spend)}</title>
+                </rect>
+                <rect x={xOf(i) + slot * 0.02} y={yS(d.salary)} width={slot * 0.28} height={py + innerH - yS(d.salary)} rx="2" fill="var(--green)" opacity="0.7">
+                  <title>{d.label + ' ' + d.year + ' salary: ' + netWorthLabel(d.salary)}</title>
+                </rect>
+                <text x={xOf(i)} y={h - 4} textAnchor="middle" fontSize="9" fill="var(--muted)" fontFamily="var(--font-sans)">{d.label}</text>
+              </g>
+            ))}
+            <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round" />
+            {data.map((d, i) => (
+              <circle key={d.key} cx={xOf(i)} cy={yW(d.netWorth)} r={i === data.length - 1 ? 4 : 3} fill="var(--accent)" stroke="var(--bg3)" strokeWidth="2">
+                <title>{d.label + ' ' + d.year + ' assets: ' + netWorthLabel(d.netWorth)}</title>
+              </circle>
+            ))}
+          </svg>
+        </div>
+      </div>
+    );
+  }
+
+
+  // Largest single movements for a period; transfers/card settlements are not real spending or earnings.
+  function topMovers(txList, prefix, type, n) {
+    return txList
+      .filter(t => t.type === type && String(t.date || '').startsWith(prefix) && t.cat !== 'wire-transfer' && t.cat !== 'credit-card-payment')
+      .sort((a, b) => (Number(b.tryV) || 0) - (Number(a.tryV) || 0))
+      .slice(0, n);
+  }
+
+  function TopFiveCard({ txList, tabs }) {
+    const [tab, setTab] = React.useState(0);
+    const cur = tabs[Math.min(tab, tabs.length - 1)];
+    const col = (label, type, color) => {
+      const rows = topMovers(txList, cur.prefix, type, 5);
+      return (
+        <div className="dash-top5-col">
+          <div className="dash-top5-label" style={{ color }}>{label}</div>
+          {rows.length === 0 && <div className="dash-top5-empty">No data</div>}
+          {rows.map(t => (
+            <div className="dash-top5-row" key={t.id} title={t.desc + ' · ' + t.date}>
+              <span className="dash-top5-desc">{t.desc || (CATS[t.cat] || {}).label || t.cat}</span>
+              <span className="dash-top5-amt" style={{ color }}>{netWorthLabel(t.tryV)}</span>
+            </div>
+          ))}
+        </div>
+      );
+    };
+    return (
+      <div className="dash-widget dash-top5">
+        <div className="dash-widget-head"><Icon name="trophy" size={15} /><span className="dash-widget-title">Top 5</span>
+          <div className="dash-top5-tabs">
+            {tabs.map((t, i) => (
+              <button key={t.label} type="button" className={'dash-top5-tab' + (i === tab ? ' active' : '')} onClick={() => setTab(i)}>{t.label}</button>
+            ))}
+          </div>
+        </div>
+        {col('Spending', 'expense', 'var(--red)')}
+        {col('Earnings', 'income', 'var(--green)')}
+      </div>
+    );
+  }
+
+  function CalendarInsights({ trend, txList }) {
+    const [selKey, setSelKey] = React.useState(trend.length ? trend[trend.length - 1].key : '');
+    const sel = trend.find(d => d.key === selKey) || trend[trend.length - 1];
+    if (!sel) return null;
+    return (
+      <div className="dash-widget-full dash-insights">
+        <AssetsVsSpendChart data={trend} title="Total Assets & Spending — Last 12 Months" icon="line-chart" selKey={sel.key} onSelect={setSelKey} />
+        <TopFiveCard txList={txList} tabs={[{ label: String(CURRENT_YEAR), prefix: String(CURRENT_YEAR) }, { label: sel.label + ' ' + sel.year, prefix: sel.key }]} />
       </div>
     );
   }
@@ -554,6 +681,19 @@
     );
   }
 
+  // Overnight-interest accounts (ON, Oksijen/Odea, QNB Kazandıran) shuffle money in and out by the day:
+  // their transfers and deductions are noise on the home screen, so drop them from the shared TX list.
+  const OVERNIGHT_NOISE = new Set(['wire-transfer', 'commission', 'tax']);
+  const PRINCIPAL_RETURN = /vadesize\s+d[oöÖ]nen\s+anapara|vadesizden\s+vadeliye\s+aktar[iıİ]m/i;
+  function dropOvernightNoise() {
+    const keys = new Set(ACCOUNTS.filter(a => a.type === 'bank' && a.bankSubtype === 'overnight').map(a => a.id));
+    for (let i = TX.length - 1; i >= 0; i--) {
+      const t = TX[i];
+      // "Vadesize Dönen Anapara" / "Vadesizden Vadeliye Aktarım" = principal moving between demand and term deposit, not income/spending
+      if (PRINCIPAL_RETURN.test(t.desc || '') || (keys.has(t.paymentMethod) && OVERNIGHT_NOISE.has(t.cat) && t.note !== 'virman_fark')) TX.splice(i, 1);
+    }
+  }
+
   function App() {
     const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
     const [month, setMonth] = React.useState(CURRENT_MONTH);
@@ -587,6 +727,7 @@
     // force the read-only memos to recompute.
     async function refreshTx() {
       await window.HL_HYDRATE.hydrateTx();
+      dropOvernightNoise();
       setDataVersion(v => v + 1);
     }
 
@@ -933,7 +1074,12 @@
             )}
 
             {/* Calendar */}
-            {tab === 'calendar' && <CalendarWidget />}
+            {tab === 'calendar' && (
+              <React.Fragment>
+                <CalendarWidget />
+                <CalendarInsights trend={netWorthTrend} txList={TX} />
+              </React.Fragment>
+            )}
 
             {/* Assets Overview */}
             {tab === 'assets-overview' && (
@@ -1145,6 +1291,7 @@
   // placeholders (in place) BEFORE the first render, so every aggregation memo
   // computes against real DB data on mount.
   window.HL_HYDRATE.all().finally(() => {
+    dropOvernightNoise();
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
   });
 })();

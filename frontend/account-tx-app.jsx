@@ -131,6 +131,15 @@
     );
   }
 
+  // "Institution · Name · last digits" — account names alone repeat (the holder's name at several banks).
+  function acctFullLabel(a) {
+    if (!a) return '';
+    const inst = a.institution && a.institution !== '–' ? a.institution : '';
+    const digits = String(a.number || '').replace(/\D/g, '');
+    const tail = digits ? digits.slice(a.type === 'credit' || a.type === 'debit' ? -4 : -6) : '';
+    return [inst, a.name, tail].filter(Boolean).join(' · ');
+  }
+
   // ── Summary strip ───────────────────────────────────────────────────────
   function AcctTxSummary({ rows }) {
     let inflow = 0, outflow = 0;
@@ -176,7 +185,7 @@
 
     const cap = (s) => s[0].toUpperCase() + s.slice(1);
     const active = [
-      account !== 'all' && { key: 'account', label: 'Account', val: (ACCOUNTS.find(a => a.id === account) || {}).name || account, clear: () => setAccount('all') },
+      account !== 'all' && { key: 'account', label: 'Account', val: acctFullLabel(ACCOUNTS.find(a => a.id === account)) || account, clear: () => setAccount('all') },
       txType !== 'all' && { key: 'txType', label: 'Type', val: (ACCT_TX_TYPES[txType] || {}).label || txType, clear: () => setTxType('all') },
       direction !== 'all' && { key: 'direction', label: 'Direction', val: cap(direction), clear: () => setDirection('all') },
     ].filter(Boolean);
@@ -228,7 +237,7 @@
                   </div>
                   <Sel id="atx-filter-account-select" label="Account" icon="landmark" value={account} onChange={setAccount}>
                     <option value="all">All Accounts</option>
-                    {ACCOUNTS.map(a => <option key={a.id} value={a.id}>{a.name} ({a.institution})</option>)}
+                    {ACCOUNTS.map(a => <option key={a.id} value={a.id}>{acctFullLabel(a)}</option>)}
                   </Sel>
                   <Sel id="atx-filter-type-select" label="Type" icon="tag" value={txType} onChange={setTxType}>
                     <option value="all">All Types</option>

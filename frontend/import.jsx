@@ -93,7 +93,7 @@
     const src = [a.institution, a.name].find(v => v && !ACC_BLANK.test(String(v))) || '';
     const digits = String(a.iban || a.number || '').replace(/\D/g, '');
     const inst = String(src).trim().slice(0, digits ? 17 : 26).trim();
-    return digits ? inst + ' · ' + digits.slice(-6) : inst;
+    return digits ? inst + ' · ' + digits.slice(a.type === 'credit' ? -4 : -6) : inst;
   }
   function findByNumber(accounts, num) { return num ? accounts.find(a => a.number === num) : null; }
 
@@ -133,7 +133,7 @@
 
   // Pre-fill an AccountFormModal `initial` from a parsed statement identity record,
   // so the user only confirms/edits before the account is created.
-  function accountDraftFromRecord(rec) {
+  function accountDraftFromRecord(rec, accounts) {
     const isCard = rec.type === 'credit' || rec.type === 'debit';
     const inst = (FINANCIAL_INSTITUTIONS || {})[rec.institution];
     // Trimmed: the Accounts form saves `institution` trimmed, so an untrimmed name
@@ -164,7 +164,16 @@
       // Statement's actual last payment date (Son Ödeme Tarihi); the form derives the
       // Statement Cutoff Week from it when no week is otherwise set.
       paymentDue: rec.type === 'credit' ? (rec.payment_due || undefined) : undefined,
+      // A sanal kart bills on its parent card's ekstre: pre-link it when exactly one card of
+      // the same institution could be the parent, else leave the picker for the user.
+      cardMedium: rec.card_medium || undefined,
+      linked: rec.card_medium === 'virtual' ? parentCardKey(accounts, instName) : undefined,
     };
+  }
+
+  function parentCardKey(accounts, instName) {
+    const cands = (accounts || []).filter(a => a.type === 'credit' && a.cardMedium !== 'virtual' && String(a.institution || '').trim() === instName);
+    return cands.length === 1 ? cands[0].id : undefined;
   }
 
   // Infer the FMT bucket from a picked file's extension.
@@ -179,7 +188,7 @@
   // so the Detect/Review steps render identically for real and demo statements.
   function normalizePreview(file, res) {
     const dr = res.date_range || {};
-    // Row tuple: [date, description, amount(signed), currency, etiket, source, category_key, balance]
+    // Row tuple: [date, description, amount(signed), currency, etiket, source, category_key, balance, provision]
     // The API returns a positive `amount` plus a `type` ('income'|'expense');
     // re-apply the sign so the wizard's signed-amount slot is correct.
     // category_key carries the backend's classification (e.g. credit-card-payment
@@ -187,7 +196,7 @@
     // keyword guessing.
     const rows = (res.rows || []).map(r => {
       const signed = (Number(r.amount) || 0) * (r.type === 'expense' ? -1 : 1);
-      return [r.date, r.description || '', signed, r.currency || 'TRY', r.etiket || null, r.source || null, r.category_key || null, r.balance];
+      return [r.date, r.description || '', signed, r.currency || 'TRY', r.etiket || null, r.source || null, r.category_key || null, r.balance, !!r.provision];
     });
     // Distinct source refs (cards/accounts) present in the file.
     const sources = [...new Set(rows.map(r => r[5]).filter(Boolean))];
@@ -447,7 +456,8 @@
   // ═══════════════ STEP 3 — Review & edit ═══════════════
   function ReviewRow({ row, idx, update, remove, accounts }) {
     return (
-      <div className={'imp-rev-row' + (row.include ? '' : ' excluded')}>
+      <div className={'imp-rev-row' + (row.include ? '' : ' excluded') + (row.provision ? ' is-prov' : '')}
+        title={row.provision ? 'Open provision — not posted yet' : undefined}>
         <button id={'imp-row-' + idx + '-include-btn'} className="imp-inc" onClick={() => update(idx, { include: !row.include })} title={row.include ? 'Exclude row' : 'Include row'}>
           <Icon name={row.include ? 'check-square' : 'square'} size={16} />
         </button>
@@ -489,9 +499,21 @@
     const incl = rows.filter(r => r.include);
     const allOn = incl.length === rows.length && rows.length > 0;
     const needsCardCount = rows.filter(r => r.needsCard).length;
+    const prov = rows.filter(r => r.provision);
+    const provTotal = prov.reduce((sum, r) => sum + Math.abs(r.amount), 0);
 
     return (
       <div className="imp-pane imp-review">
+        {prov.length > 0 && (
+          <div className="imp-nomatch-banner" id="imp-provision-banner">
+            <Icon name="clock" size={14} />
+            <span>
+              {prov.length} open provision{prov.length !== 1 ? 's' : ''} ({SYM[prov[0].cur] || ''}{grp(provTotal)}) — authorised by the bank but not posted yet.
+              They are imported as pending and settle themselves: confirmed when the line posts, and removed automatically
+              if a later statement for the same period no longer shows them.
+            </span>
+          </div>
+        )}
         {needsCardCount > 0 && (
           <div className="imp-nomatch-banner" id="imp-settle-banner">
             <Icon name="credit-card" size={14} />
@@ -518,6 +540,15 @@
   }
 
   // ═══════════════ STEP 4 — Done ═══════════════
+  // Overnight accounts sweep money in and out daily: net virman (in − out) of the statement's last day vs the day before.
+  function virmanDayDiff(rows) {
+    const dates = [...new Set(rows.map(r => r.date))].sort();
+    if (dates.length < 2) return null;
+    const net = d => rows.filter(r => r.date === d && r.cat === 'wire-transfer').reduce((s, r) => s + r.amount, 0);
+    const last = dates[dates.length - 1], prev = dates[dates.length - 2];
+    return { last, prev, lastNet: net(last), prevNet: net(prev), diff: net(last) - net(prev) };
+  }
+
   function DoneStep({ result }) {
     return (
       <div className="imp-pane imp-done">
@@ -533,9 +564,25 @@
               <span className="imp-done-acc">{p.name}</span>
               <span className="imp-done-n">{p.n} rows</span>
               <span className={'imp-done-delta ' + (p.delta >= 0 ? 'pos' : 'neg')}>{p.delta >= 0 ? '+' : '−'}{SYM[p.cur]}{grp(p.delta)}</span>
+              {p.virman && (
+                <span className="imp-done-virman" id="imp-done-virman">
+                  Net virman {p.virman.last}: {p.virman.lastNet < 0 ? '−' : ''}{SYM[p.cur]}{grp(Math.abs(p.virman.lastNet))} · previous day ({p.virman.prev}): {p.virman.prevNet < 0 ? '−' : ''}{SYM[p.cur]}{grp(Math.abs(p.virman.prevNet))} · difference{' '}
+                  <b className={p.virman.diff >= 0 ? 'pos' : 'neg'}>{p.virman.diff >= 0 ? '+' : '−'}{SYM[p.cur]}{grp(Math.abs(p.virman.diff))}</b>
+                </span>
+              )}
             </div>
           ))}
         </div>
+        {(result.confirmedProvisions > 0 || (result.removedProvisions || []).length > 0) && (
+          <div className="imp-done-cp" id="imp-done-provisions">
+            <Icon name="clock" size={13} />
+            <span>
+              {result.confirmedProvisions > 0 && result.confirmedProvisions + ' pending provision' + (result.confirmedProvisions !== 1 ? 's' : '') + ' confirmed as posted. '}
+              {(result.removedProvisions || []).length > 0 && 'Removed (no longer in the statement): ' +
+                result.removedProvisions.map(p => p.date + ' ' + p.description + ' ' + grp(p.amount)).join('; ') + '.'}
+            </span>
+          </div>
+        )}
         {result.creditPayments && result.creditPayments.length > 0 && (
           <div className="imp-done-cp" id="imp-done-credit-payments">
             <Icon name="credit-card" size={13} />
@@ -834,7 +881,7 @@
     const openCreate = (rec) => {
       createSrcRef.current = rec.source;
       setCreateError(null);
-      setCreateDraft(accountDraftFromRecord(rec));
+      setCreateDraft(accountDraftFromRecord(rec, accounts));
     };
 
     // Persist a brand-new account created from a statement identity, then map its
@@ -1013,6 +1060,7 @@
           amount: r[2],
           cur: r[3],
           balance: r[7],
+          provision: !!r[8],   // open card provision: imported as pending, settled by a later import
           accId: rowAccId,
           // Credit-card-payment rows have no client-side way to know which card
           // they settle — the backend resolves it at confirm time (card digits in
@@ -1146,14 +1194,21 @@
     // rows via the backend's _relink_spendings(), not just silently stop. Guards
     // against creating a second Credit Payment for the same account+cutover on a
     // repeated import attempt by checking the account's existing records first.
-    async function backfillCreditPayments(relevantAccountIds, incl, doc, accounts, resolveSource, pickedFile) {
+    async function backfillCreditPayments(relevantAccountIds, incl, doc, accounts, resolveSource, pickedFile, newRows = []) {
       const createdCP = [];
       if (!window.HL_CREDIT_PAYMENTS_API) return createdCP;
       let existingCPs = [];
       try { existingCPs = await window.HL_CREDIT_PAYMENTS_API.list(); } catch (e) { /* best-effort */ }
-      const existingKey = (accId, cutover) => accId + '::' + cutover;
-      const existingSet = new Set(
-        existingCPs.filter(cp => cp.cutoverDate).map(cp => existingKey(cp.accountId, cp.cutoverDate)));
+      // Same card + cutover within 2 days is the SAME billing cycle: an interim dump keys on
+      // the printed HESAP KESİM TARİHİ while a billed ekstre keys on its last transaction
+      // date, and those routinely differ by a day (26 vs 25 Sep left two records for one cycle).
+      const dayNum = iso => { const [y, m, d] = String(iso).split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+      const nearCut = (a, b) => !!(a && b) && Math.abs(dayNum(a) - dayNum(b)) <= 2;
+      const seen = [];   // [accountId, cutover] created during this import
+      const findCP = (accId, cutover) => existingCPs.find(cp => cp.accountId === accId && nearCut(cp.cutoverDate, cutover));
+      const hasCP = (accId, cutover) => !!findCP(accId, cutover) || seen.some(([a, c]) => a === accId && nearCut(c, cutover));
+      // A card plus the sanal/ek cards hung off it (`linked`): they are billed on ONE ekstre.
+      const familyOf = id => new Set([id].concat(accounts.filter(a => a.linked === id).map(a => a.id)));
 
       // Credit-card statement summary → create a dedicated Credit Payments record
       // (with the uploaded extract attached) instead of a loose "Credit Card Payment"
@@ -1181,12 +1236,29 @@
         if (rec.interim) {
           if (!rec.cutover) continue;   // no cutover parsed -> nothing to key the period on
           try {
-            if (existingSet.has(existingKey(acct._dbId, rec.cutover))) continue;
-            const cardDates = incl.filter(r => r.accId === cardId).map(r => r.date).filter(Boolean).sort();
-            const periodFrom = cardDates[0] || subtractOneMonth(rec.cutover);
+            // A sanal/ek kart has no statement of its own: its dump joins the PARENT's record
+            // for the cycle (the backend links its spending through the parent's family refs).
+            const parent = acct.linked ? accounts.find(a => a.id === acct.linked && a.type === 'credit') : null;
+            const owner = parent || acct;
+            if (hasCP(owner._dbId, rec.cutover)) {
+              // The record already exists. Fold in only what THIS import newly added, never the
+              // dump's printed total again -- a re-upload (or a longer dump of the same period)
+              // would otherwise double-count. shortcut: placeholder total only; the billed ekstre
+              // overwrites it, so don't upgrade this to exact bookkeeping.
+              const found = findCP(owner._dbId, rec.cutover);
+              const delta = +newRows.filter(r => r.accId === cardId && !r.provision && r.cat !== 'credit-card-payment')
+                .reduce((sum, r) => sum - r.amount, 0).toFixed(2);
+              if (found && !found.minimum && delta) {
+                await window.HL_CREDIT_PAYMENTS_API.update(found.id, { ...found, total: +((found.total || 0) + delta).toFixed(2) });
+              }
+              continue;
+            }
+            const cardDates = incl.filter(r => familyOf(owner.id).has(r.accId)).map(r => r.date).filter(Boolean).sort();
+            // A sanal kart's own rows say nothing about when the PARENT's cycle began.
+            const periodFrom = (!parent && cardDates[0]) || subtractOneMonth(rec.cutover);
             const [iy, im] = rec.cutover.split('-');
             const cp = await window.HL_CREDIT_PAYMENTS_API.create({
-              accountId: acct._dbId,
+              accountId: owner._dbId,
               year: Number(iy),
               month: Number(im),
               periodFrom,
@@ -1208,14 +1280,15 @@
               catch (e) { /* attachment failed; the record + its links still stand */ }
             }
             createdCP.push(cp);
-            existingSet.add(existingKey(acct._dbId, rec.cutover));
+            seen.push([owner._dbId, rec.cutover]);
           } catch (e) { /* non-fatal: purchases already imported, just no CP record */ }
           continue;
         }
         try {
           // Cutover ≈ the statement's last transaction date for this card; the backend
           // links purchases dated within (cutover − 1 month, cutover] to the record.
-          const cardDates = incl.filter(r => r.accId === cardId).map(r => r.date).filter(Boolean).sort();
+          const fam = familyOf(cardId);   // the sanal kart's rows count toward the same period
+          const cardDates = incl.filter(r => fam.has(r.accId)).map(r => r.date).filter(Boolean).sort();
           const periodFrom = cardDates[0] || null;
           const cutover = cardDates.length ? cardDates[cardDates.length - 1] : rec.payment_due;
           // A billed ekstre for the same cutover as an earlier interim placeholder
@@ -1226,7 +1299,7 @@
           // prints a minimum payment at all, so minimum=0 is what actually marks
           // "not yet billed" here; a genuine final ekstre's minimum is virtually
           // never 0.
-          const already = existingCPs.find(cp => cp.accountId === acct._dbId && cp.cutoverDate === cutover);
+          const already = findCP(acct._dbId, cutover);
           if (already) {
             if (!already.minimum) {
               try {
@@ -1262,7 +1335,7 @@
             catch (e) { /* attachment failed; the record + its links still stand */ }
           }
           createdCP.push(cp);
-          existingSet.add(existingKey(acct._dbId, cutover));
+          seen.push([acct._dbId, cutover]);
         } catch (e) { /* non-fatal: purchases already imported, just no CP record */ }
       }
 
@@ -1281,7 +1354,7 @@
         if (!acct || !relevantAccountIds.has(cardId)) continue;
         let prevCutover = null;
         for (const period of rec.future_periods) {
-          if (existingSet.has(existingKey(acct._dbId, period.cutover))) { prevCutover = period.cutover; continue; }
+          if (hasCP(acct._dbId, period.cutover)) { prevCutover = period.cutover; continue; }
           try {
             const [py, pm] = period.cutover.split('-');
             const cp = await window.HL_CREDIT_PAYMENTS_API.create({
@@ -1307,7 +1380,7 @@
               catch (e) { /* attachment failed; the record + its links still stand */ }
             }
             createdCP.push(cp);
-            existingSet.add(existingKey(acct._dbId, period.cutover));
+            seen.push([acct._dbId, period.cutover]);
           } catch (e) { /* non-fatal: purchases already imported, just no CP record for this period */ }
           prevCutover = period.cutover;
         }
@@ -1334,6 +1407,7 @@
         payment_method: r.accId || null,
         payer: ownerOf(r.accId),
         settles_account_key: r.settlesAccKey || null,
+        provision: !!r.provision,
       }));
 
       setBusy(true);
@@ -1374,7 +1448,7 @@
       // spending, plus one record per period for multi-period future dumps. See
       // backfillCreditPayments() above — shared with the all-duplicate-transactions
       // early return, so a re-import can still create/backfill these.
-      const createdCP = await backfillCreditPayments(importedAccountIds, incl, doc, accounts, resolveSource, pickedFile);
+      const createdCP = await backfillCreditPayments(importedAccountIds, incl, doc, accounts, resolveSource, pickedFile, importedRows);
 
       // Non-credit account statements are archived as Statement records with the
       // uploaded file attached — the account twin of the Credit Payment above. Credit
@@ -1447,11 +1521,20 @@
       });
       const perAccount = Object.keys(byAcc).map(id => {
         const a = accounts.find(x => x.id === id);
-        return { accId: id, name: a ? a.name : id, cur: a ? a.cur : 'TRY', n: byAcc[id].n, delta: byAcc[id].delta, closingBalance: byAcc[id].closingBalance };
+        const out = { accId: id, name: a ? a.name : id, cur: a ? a.cur : 'TRY', n: byAcc[id].n, delta: byAcc[id].delta, closingBalance: byAcc[id].closingBalance };
+        if (a && a.bankSubtype === 'overnight') out.virman = virmanDayDiff(incl.filter(r => r.accId === id));
+        return out;
       });
+      // Overnight accounts: regenerate the daily virtual "net virman difference" rows (idempotent, server-side).
+      for (const p of perAccount) {
+        if (!p.virman) continue;
+        try { await window.HL_IMPORT_API.virmanDiff(p.accId); } catch (e) { /* non-fatal */ }
+      }
       setResult({ count: outcome.imported, skipped: outcome.skipped || 0, accounts: perAccount.length, perAccount,
         creditPayments: createdCP.map(c => ({ id: c.id, name: c.name, year: c.year, month: c.month })),
-        statements: createdStatements.map(s => s.name) });
+        statements: createdStatements.map(s => s.name),
+        confirmedProvisions: outcome.confirmed_provisions || 0,
+        removedProvisions: outcome.removed_provisions || [] });
       refreshHost(importedRows, byAcc);
       setStep('done');
     }

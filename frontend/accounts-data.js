@@ -322,7 +322,17 @@
     FINANCIAL_INSTITUTIONS,
     ACCOUNTS: [], ACCOUNT_ACTIVITY: {}, FX,
   };
+  // A card is valid through the END of its printed month; after that it is inactive (hidden from pickers, tagged on Accounts).
+  function isCardExpired(a, today) {
+    if (!a || (a.type !== 'credit' && a.type !== 'debit') || !a.validityMonth || !a.validityYear) return false;
+    const y = Number(a.validityYear), m = Number(a.validityMonth);
+    if (!y || !m) return false;
+    const t = today || new Date();
+    return t.getFullYear() * 12 + t.getMonth() + 1 > y * 12 + m;
+  }
+
   window.HL_ACCOUNTS_API = {
+    isCardExpired,
     list, create, update, remove, related, listOrphans, purgeOrphans,
     fromApi, toApi, maskCardNumber,
     isCreditDebtStale, effectiveBalance,

@@ -71,6 +71,19 @@
 /* ── Scrollable body ── */
 .dash-body{flex:1;min-height:0;overflow-y:auto;padding:0 22px 28px;display:grid;grid-template-columns:repeat(2,minmax(0,460px));justify-content:center;gap:14px;align-content:start}
 .dash-widget-full{grid-column:1/-1}
+.dash-insights{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start;width:100%;max-width:934px;margin:0 auto}
+.dash-top5{gap:12px;padding:14px}
+.dash-top5-tabs{display:flex;gap:4px;margin-left:auto}
+.dash-top5-tab{background:transparent;border:1px solid var(--border);color:var(--slate);border-radius:var(--radius);padding:3px 10px;font-size:11px;font-weight:700;cursor:pointer}
+.dash-top5-tab.active{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.dash-top5-col{min-width:0;display:flex;flex-direction:column;gap:4px}
+.dash-top5-label{font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase}
+.dash-top5-row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;padding:3px 0;border-bottom:1px solid var(--border)}
+.dash-top5-desc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.dash-top5-amt{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.dash-top5-empty{font-size:11px;color:var(--muted)}
+@media (max-width:900px){.dash-insights{grid-template-columns:minmax(0,1fr)}}
+
 
 /* ── Widget card (generic) ── */
 .dash-widget{background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius2);padding:18px;display:flex;flex-direction:column;gap:16px;transition:border-color .15s}

@@ -1,3 +1,5 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
 """
 TCMB (Türkiye Cumhuriyet Merkez Bankası) döviz kuru servisi.
 Resmi XML endpoint'i ücretsiz ve kayıt gerektirmez.
@@ -118,6 +120,47 @@ def get_or_fetch_rate_sync(db: Session, target_date: date) -> ExchangeRate | Non
     """DB'den kur al, yoksa sync fallback (endpoint timeout olmadan)."""
     rate = db.query(ExchangeRate).filter(ExchangeRate.date == target_date).first()
     return rate
+
+
+_RATE_FETCH_FAILED: set = set()
+_RATE_POOL = ThreadPoolExecutor(max_workers=2)
+_RATE_DOWN_UNTIL = 0.0   # circuit breaker: after one network failure, skip TCMB fetches for a while
+
+
+def ensure_rate_for_date(db: Session, target_date: date, max_lookback_days: int = 7) -> ExchangeRate | None:
+    """Make sure an ExchangeRate row exists for target_date, fetching TCMB's own
+    (or the previous published trading day's) rate when it doesn't. Sync on purpose:
+    the importer is sync. Network failure just returns whatever the table has."""
+    existing = db.query(ExchangeRate).filter(ExchangeRate.date == target_date).first()
+    global _RATE_DOWN_UNTIL
+    if existing or target_date > date.today() or target_date in _RATE_FETCH_FAILED or time.time() < _RATE_DOWN_UNTIL:
+        return existing
+    def _fetch():
+        with httpx.Client(timeout=5) as client:
+            for offset in range(max_lookback_days + 1):
+                r = client.get(_tcmb_url(target_date - timedelta(days=offset)))
+                if r.status_code in (403, 404):
+                    continue
+                r.raise_for_status()
+                rates = _parse_tcmb_xml(r.text)
+                if rates.get("USD"):
+                    return rates["USD"], rates.get("EUR")
+        return None
+
+    try:
+        # A TLS handshake can stall past httpx's own timeout and the caller blocks the event loop,
+        # so bound the whole lookup (network only; the DB write stays on this thread).
+        got = _RATE_POOL.submit(_fetch).result(timeout=10)
+    except Exception:
+        _RATE_FETCH_FAILED.add(target_date)
+        _RATE_DOWN_UNTIL = time.time() + 900
+        return None
+    if got:
+        rec = ExchangeRate(date=target_date, usd_try=got[0], eur_try=got[1], source="TCMB")
+        db.add(rec)
+        db.flush()
+        return rec
+    return None
 
 
 async def upsert_today_rate(db: Session) -> ExchangeRate:

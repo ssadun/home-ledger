@@ -245,6 +245,15 @@
       return res.json();
     }
 
-    window.HL_IMPORT_API = { preview, confirm, confirmInvestments, confirmPension };
+    // Overnight accounts: rebuild the daily virtual "net virman difference" rows (idempotent).
+    async function virmanDiff(accountKey) {
+      const res = await api()('/api/import/virman-diff', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ account_key: accountKey }),
+      });
+      if (!res.ok) throw new Error('virman-diff failed (' + res.status + ')');
+      return res.json();
+    }
+
+    window.HL_IMPORT_API = { preview, confirm, confirmInvestments, confirmPension, virmanDiff };
   })();
 })();

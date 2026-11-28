@@ -386,7 +386,7 @@
       if (!v.ok) return;
       onSave({ ...initial, date: f.date, payer: f.payer, payingFor: f.payingFor, cat: f.cat, desc: f.desc.trim(), type: f.type, cur: f.cur, amt: amtNum, paymentMethod: f.paymentMethod, tryV, usdV });
     }
-    const paymentAccounts = (window.ACCOUNTS_DATA ? window.ACCOUNTS_DATA.ACCOUNTS : []).filter(a => ['credit','debit','cash'].includes(a.type) || (a.type === 'bank' && a.showInPaymentMethod));
+    const paymentAccounts = (window.ACCOUNTS_DATA ? window.ACCOUNTS_DATA.ACCOUNTS : []).filter(a => (['credit','debit','cash'].includes(a.type) || (a.type === 'bank' && a.showInPaymentMethod)) && (!window.HL_ACCOUNTS_API.isCardExpired(a) || a.id === (initial && initial.paymentMethod)));
     const pmGroups = [
       { label: 'Credit Cards',    type: 'credit', icon: 'credit-card' },
       { label: 'Debit Cards',     type: 'debit',  icon: 'wallet-cards' },

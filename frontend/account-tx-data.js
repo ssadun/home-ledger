@@ -27,7 +27,7 @@
   // to a Credit Payment (credit_payment_id) and shown on the Credit Payments
   // screen, so they're excluded.
   function isBankImport(tx) {
-    return tx && tx.note === 'banka_import' && !tx.credit_payment_id;
+    return tx && (tx.note === 'banka_import' || tx.note === 'virman_fark') && !tx.credit_payment_id;
   }
 
   // Map the backend transaction's category into one of the ACCT_TX_TYPES keys so

@@ -44,6 +44,20 @@ def _card_refs(rec: CreditPayment) -> list[str]:
     return refs
 
 
+def _family_refs(db: Session, rec: CreditPayment) -> list[str]:
+    """The card's own refs plus those of the cards hung off it (`linked_key`): a sanal/ek kart
+    has no ekstre of its own, its spending is billed on this card's statement."""
+    refs = _card_refs(rec)
+    if rec.account_key:
+        for child in db.query(Account).filter(
+            Account.owner_id == rec.owner_id,
+            Account.type == "credit",
+            Account.linked_key == rec.account_key,
+        ).all():
+            refs += [str(child.id), child.account_key]
+    return [r for r in refs if r]
+
+
 def _period_start(db: Session, rec: CreditPayment) -> Optional[date_type]:
     """Statement window start = day after the previous record's cutover for the same
     card; otherwise one month before this record's cutover."""
@@ -93,7 +107,7 @@ def _relink_spendings(db: Session, rec: CreditPayment) -> None:
         Transaction.credit_payment_id == rec.id,
     ).update({Transaction.credit_payment_id: None}, synchronize_session=False)
 
-    refs = _card_refs(rec)
+    refs = _family_refs(db, rec)
     start = rec.period_from or _period_start(db, rec)
     end = rec.period_to or rec.cutover_date
     if refs and start is not None and end is not None:

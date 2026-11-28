@@ -150,6 +150,27 @@ def _fold(s: str) -> str:
     return (s or "").translate(_TR_FOLD).upper()
 
 
+def _card_description_key(description: str) -> str:
+    """Folded merchant core of a CARD line, minus a `MOBİL:` prefix.
+
+    The same purchase prints differently on a Dönemiçi dump and on the billed ekstre
+    (`MAPFRE İSTANBUL` vs `MAPFRE`, `MOBİL:BAUHAUS İNŞAAT MALZ İSTANBUL` vs `BAUHAUS İNŞAAT
+    MALZEMELER`): a prefix, a trailing city, an `(n/m)` instalment marker, a different truncation.
+    """
+    core = re.sub(r"^\s*MOBIL\s*:\s*", "", _fold(description))
+    return re.sub(r"[^A-Z0-9]", "", core)
+
+
+def _cores_match(a: str, b: str) -> bool:
+    """Same merchant? One core extends the other, or they share their first 12 characters.
+
+    shortcut: two different merchants with a common 12-char prefix, on the same day, for the same
+    amount, would collapse -- cards only (a bank transfer's shared `CEP ŞUBE-HVL-` prefix would
+    be fatal, so bank lines keep exact matching).
+    """
+    return min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a) or a[:12] == b[:12])
+
+
 def _cc_classify(description: str) -> tuple[Optional[str], Optional[str]]:
     """Credit-card statement lines whose meaning the sign-based rule gets wrong.
     Returns (type_override, category_key_override).
@@ -346,7 +367,7 @@ def _statement_mapping_category(etiket: str = "", description: str = "") -> Opti
     """Map statement text to a category_key.
 
     Tag and description candidates share one priority order. Higher priority wins;
-    ties prefer the longer normalized keyword and then the older mapping id. Tag
+    ties prefer a description (merchant) match over a tag match, then the longer normalized keyword and the older mapping id. Tag
     rules still require an exact match, while description rules use controlled
     contains matching. This lets a specific merchant rule override a broad bank
     section tag without making every transaction in that section use the merchant
@@ -358,16 +379,18 @@ def _statement_mapping_category(etiket: str = "", description: str = "") -> Opti
     tag_key = _etiket_key(etiket) if etiket else ""
     desc_words = _statement_words(description)
     desc_tokens = desc_words.split()
+    tag_hit = None   # first (best-ranked) tag match; a description hit of equal priority beats it
     for rule in rules:
         key = rule["key"]
         if not key:
             continue
         if (
-            tag_key
+            tag_hit is None
+            and tag_key
             and rule["match_scope"] in {"tag", "both"}
             and key == tag_key
         ):
-            return rule["category_key"]
+            tag_hit = rule
         if not desc_words or rule["match_scope"] not in {"description", "both"}:
             continue
         rule_words = rule.get("words") or key
@@ -383,8 +406,29 @@ def _statement_mapping_category(etiket: str = "", description: str = "") -> Opti
             # rule such as KOLAYPASSO matching "PAYNKOLAY/PASSO" accidentally.
             matched = any(key in token for token in desc_tokens)
         if matched:
+            if tag_hit is not None and int(tag_hit.get("priority", 100)) > int(rule.get("priority", 100)):
+                break
             return rule["category_key"]
-    return None
+    return tag_hit["category_key"] if tag_hit else None
+
+
+# Folded full names of the importing user; set per preview by parse_bank_file.
+_OWN_NAMES: list[str] = []
+# Words that only describe HOW a transfer was sent; once the own name and these are removed,
+# nothing left means "money moved between my own accounts" (anything else, e.g. "VERA TAKEV", is a real payment).
+_TRANSFER_NOISE = {"EFT", "FAST", "HAVALE", "CEP", "SUBE", "MOBIL", "INT", "INTERNET", "GONDEREN", "GONDEREN", "ADI", "SN", "GON",
+                   "GONBANKA", "BANKA", "ALICI", "KENDISI", "KASADAN", "ODENEN", "PROVIZYON", "TRANSFER", "TRANSFERI", "ACK", "ACIKLAMA", "VIRMAN"}
+
+
+def _is_own_transfer(description: str) -> bool:
+    f = _fold(description)
+    for name in _OWN_NAMES:
+        if name and name in f:
+            rest = f.replace(name, " ")
+            words = re.findall(r"[A-Z]+", rest)
+            if all(w in _TRANSFER_NOISE for w in words):
+                return True
+    return False
 
 
 def _normalize_row(date: str, description: str, amount: float, balance=None, raw=None,
@@ -394,6 +438,8 @@ def _normalize_row(date: str, description: str, amount: float, balance=None, raw
     # description-based rules above didn't already classify the row. Account
     # statements without Etiket fall back to matching the mapping text in the
     # description. Only sets the category; direction still follows the amount sign.
+    if category_override is None and account_type in {"bank", "overdraft"} and _is_own_transfer(description):
+        category_override = "wire-transfer"   # moving money to/from my own account is not spending
     if category_override is None:
         category_override = _statement_mapping_category(etiket, description)
         # "Kart Ödemesi"/"K.Kartı Ödeme"/"KREDİ KARTI BORCU"/"KKBO" text shows up on
@@ -430,7 +476,7 @@ def _normalize_row(date: str, description: str, amount: float, balance=None, raw
         "balance": balance,
         "etiket": (etiket or "").strip() or None,   # Türkçe kategori etiketi (Garanti export)
         "source": (source or "").strip() or None,   # kaynak kart/hesap referansı (per-card mapping)
-        "raw": raw or {},
+        "raw": {k: (None if isinstance(v, float) and v != v else v) for k, v in (raw or {}).items()},  # NaN is not valid JSON
     }
 
 
@@ -751,6 +797,9 @@ def _is_garanti_cc_pdf(text: str) -> bool:
             or ("bonus" in head and "son ödeme tarihi" in head))
 
 
+_GARANTI_VIRTUAL_CARD_RE = re.compile(r"SANAL\s+KART\s+B\S+:.*?(\d{4}(?:\s+[\d*]{4}){2}\s+\d{4})")
+
+
 def _parse_garanti_cc_pdf(text: str) -> tuple[list[dict], list[dict]]:
     """Garanti kredi kartı PDF ekstresini işlem satırlarına ve kart kimliğine çevirir."""
     rows: list[dict] = []
@@ -791,8 +840,21 @@ def _parse_garanti_cc_pdf(text: str) -> tuple[list[dict], list[dict]]:
         minimum_amount = _parse_amount(mmin.group(1))
 
     active_section_tag = None
+    # Sanal kart(lar) ekstrede ayrı bir bölüm olarak gelir ("BONUS SANAL KART
+    # BİLGİLERİNİZ: AD / 5440 78** **** 3037"), satırlarda kart no yoktur. Başlık,
+    # kendinden sonraki satırların kartını belirler; bir sonraki başlığa kadar geçerlidir
+    # (sayfa başındaki fiziksel "Kart Numarası" satırı bölümü SIFIRLAMAZ — sanal bölüm
+    # sayfa sonunda başlayıp bir sonraki sayfada devam edebilir).
+    active_card = card
+    virtual_cards: list[str] = []
     for raw in text.splitlines():
         line = _WATERMARK_RE.sub(" ", raw).strip()
+        mv = _GARANTI_VIRTUAL_CARD_RE.search(line)
+        if mv:
+            active_card = re.sub(r"\s+", " ", mv.group(1)).strip()
+            if active_card not in virtual_cards:
+                virtual_cards.append(active_card)
+            continue
         section_tag = _garanti_cc_section_tag(line)
         if section_tag:
             active_section_tag = section_tag
@@ -822,7 +884,7 @@ def _parse_garanti_cc_pdf(text: str) -> tuple[list[dict], list[dict]]:
         signed = value if last.group(2) in ("+", "-") else -value
         rows.append(_normalize_row(
             date, desc, signed, currency="TRY", etiket=active_section_tag,
-            source=card, account_type="credit",
+            source=active_card, account_type="credit",
         ))
 
     accounts: list[dict] = []
@@ -833,6 +895,18 @@ def _parse_garanti_cc_pdf(text: str) -> tuple[list[dict], list[dict]]:
             "currency": "TRY", "institution": "garanti",
             "payment_due": payment_due, "total": statement_total,
             "minimum": minimum_amount,
+        })
+    # Sanal kartların kendi borcu/son ödeme tarihi yoktur: tek ekstre, tek borç (ana kartta).
+    # total/payment_due None kalır ki frontend bunlar için ayrı Credit Payment açmasın.
+    for vc in virtual_cards:
+        if vc == card:
+            continue
+        accounts.append({
+            "source": vc, "type": "credit", "number": vc, "card_number": vc,
+            "iban": None, "branch": None, "holder": holder,
+            "currency": "TRY", "institution": "garanti",
+            "payment_due": None, "total": None, "minimum": None,
+            "card_medium": "virtual",
         })
     return rows, accounts
 
@@ -856,6 +930,23 @@ _DONEMICI_SUMMARY_RE = re.compile(
     r"(\d{1,3}(?:\.\d{3})*,\d{2})\s*TL\s+(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})"
 )
 _DONEMICI_CUR_RE = re.compile(r"D[öo]nemi[çc]i\s+[İIi]şlemler\s*-\s*([A-Za-z]{2,3})")
+_DONEMICI_PROVISION_RE = re.compile(r"A[çc][ıi]k\s+Provizyon\s+[İIi]şlemler.*?Toplam\s+A[çc][ıi]k\s+Provizyon", re.S)
+_DONEMICI_ROW_RE = re.compile(r"\s*(\d{2}/\d{2}/\d{4})\s+.*?(\d{1,3}(?:\.\d{3})*,\d{2})\s*$")
+
+
+def _donemici_provision_keys(text: str) -> set:
+    """(date, |amount|) of the "Açık Provizyon İşlemler" block: authorised but not yet posted.
+
+    They sit in a table of their own with the SAME header as the posted rows and are NOT part
+    of the dump's "Toplam TL Harcama Tutarı", so the caller flags those rows `provision`.
+    """
+    keys = set()
+    block = _DONEMICI_PROVISION_RE.search(text)
+    for line in (block.group(0).splitlines() if block else []):
+        m = _DONEMICI_ROW_RE.match(line)
+        if m:
+            keys.add((_parse_turkish_date(m.group(1)), abs(_parse_amount(m.group(2)) or 0)))
+    return keys
 
 
 def _is_garanti_donemici_pdf(text: str) -> bool:
@@ -891,6 +982,8 @@ def _parse_garanti_donemici_pdf(content: bytes, text: str) -> tuple[list[dict], 
 
     mcur = _DONEMICI_CUR_RE.search(text)
     currency = _detect_currency(mcur.group(1)) if mcur else "TRY"
+    provisions = _donemici_provision_keys(text)
+    is_virtual = "SANAL" in _fold(text[:4000])   # KART TİPİ: "BONUS SANAL PLAT MC"
 
     try:
         import pdfplumber
@@ -931,10 +1024,15 @@ def _parse_garanti_donemici_pdf(content: bytes, text: str) -> tuple[list[dict], 
                     # → boşlukları sadeleştir ve "/" çevresini kapat ("Emeklilik/Sigorta").
                     etiket = " ".join(cells[2].split()) if len(cells) > 2 else ""
                     etiket = re.sub(r"\s*/\s*", " / ", etiket)
-                    rows.append(_normalize_row(
+                    row = _normalize_row(
                         date, desc, amount, currency=currency, etiket=etiket, source=card,
                         account_type="credit",
-                    ))
+                    )
+                    # Açık provizyon: henüz kesinleşmemiş. İçe alınır ama işaretlenir; sonraki
+                    # aynı kart yüklemesi kesinleştirir ya da (artık listelenmiyorsa) düşürür.
+                    if (date, abs(amount)) in provisions:
+                        row["provision"] = True
+                    rows.append(row)
 
     accounts: list[dict] = []
     if card:
@@ -949,6 +1047,7 @@ def _parse_garanti_donemici_pdf(content: bytes, text: str) -> tuple[list[dict], 
             # gelince üzerine yazılır) — "cutover" (HESAP KESİM TARİHİ) bu placeholder'ın
             # dönemini belirlemek için kullanılır (bkz. import.jsx CP-oluşturma döngüsü).
             "interim": True,
+            **({"card_medium": "virtual"} if is_virtual else {}),
         })
     return rows, accounts
 
@@ -2089,6 +2188,10 @@ _MIDAS_NUM_RE = re.compile(r"-?\d{1,3}(?:\.\d{3})+,\d+|-?\d+,\d+|-?\d+(?:\.\d+)?
 
 
 def _is_midas_pdf(text: str) -> bool:
+    # A Garanti account statement merely MENTIONS Midas in its transfer lines
+    # ("CEP ŞUBE-HVL- -MİDAS MENKUL DE"); it is not a Midas portfolio statement.
+    if _is_garanti_hesap_pdf(text):
+        return False
     low = text.lower()
     return "midas menkul" in low[:1500] or (
         "portföy özeti" in low and "hesap ekstresi" in low[:2000]
@@ -2358,6 +2461,79 @@ def _parse_bes_targets(text: str) -> dict:
     return out
 
 
+def _is_bes_summary_pdf(text: str) -> bool:
+    """Garanti internet şubesinden alınan "Emeklilik Sözleşmesi Özeti" sayfası (BES Birikim Özeti'nden farklı düzen)."""
+    f = _fold(text)
+    return "EMEKLILIK SOZLESMESI OZETI" in f and "SOZLESME NO" in f and "TOPLAM BIRIKIM" in f
+
+
+_BES_SUMMARY_FUND_RE = re.compile(
+    r"^(?P<name>[A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜ ]+?)\s+[\d.]+,\d+\s+[\d.]+,\d+\s+-?[\d.]+,\d+\s+-?[\d.]+,\d+\s+(?P<value>[\d.]+,\d{2})$")
+_BES_SUMMARY_TARGET_RE = re.compile(r"^(?P<name>[A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜ ]+?)\s+%(?P<pct>[\d.,]+)$")
+
+
+def _bes_line_amount(text: str, label: str) -> Optional[float]:
+    """'Birikiminiz 112.997,94 TL' → 112997.94 (etiket aksan duyarsız, satır başında)."""
+    key = _fold(label)
+    for raw in text.split("\n"):
+        line = " ".join(raw.split())
+        if _fold(line).startswith(key):
+            v = _bes_amounts(line[len(label):], 1)
+            if v:
+                return v[0]
+    return None
+
+
+def _parse_bes_summary_pdf(text: str) -> tuple[dict, list[dict]]:
+    """Fon değerleri tablodaki "Tutar (TL)" sütunundan okunur (yüzdeden hesaplanmaz); yüzdeler her havuzun
+    (katılımcı / devlet katkısı) içindeki paydır."""
+    own = _bes_line_amount(text, "Birikim Tutarı (Devlet Katkısı Hariç)")
+    state = _bes_line_amount(text, "Devlet Katkısı Birikimi")
+    total = _bes_line_amount(text, "Toplam Birikim (Devlet Katkısı Dahil)")
+    title = text.split("\n", 1)[0]
+    plan = title.split("—")[0].strip() or None
+    pct_m = re.search(r"Hakedilen Devlet Katkısı Oranı\s*%\s*([\d.,]+)", text)
+    report = re.search(r"(\d{2}/\d{2}/\d{4}) tarihinde", text)
+
+    funds, targets = [], {}
+    for raw in text.split("\n"):
+        line = " ".join(raw.split())
+        m = _BES_SUMMARY_FUND_RE.match(line)
+        if m:
+            funds.append({"name": m.group("name").strip(), "value": _parse_bes_amount(m.group("value")),
+                          "state": m.group("name").strip().startswith("KATKI"), "pct": None, "since": None,
+                          "return_since_launch": None, "return_since_contract": None})
+            continue
+        t = _BES_SUMMARY_TARGET_RE.match(line)
+        if t and _bes_pct(t.group("pct")) is not None:
+            targets[t.group("name").strip()] = _bes_pct(t.group("pct"))
+    for f in funds:
+        pool = state if f["state"] else own
+        f["pct"] = round(f["value"] / pool * 100.0, 2) if pool and f["value"] is not None else None
+    targets.pop("KATKI EYF", None)  # devlet katkısı fonu tercih dağılımında değil, ayrı satırda
+
+    summary = {
+        "provider": "Garanti BBVA Emeklilik",
+        "contract_no": (re.search(r"Sözleşme No\s+(\d+)", text) or [None, None])[1],
+        "plan": plan,
+        "participant": (re.search(r"Katılımcı Adı Soyadı\s+(.+)", text) or [None, ""])[1].strip() or None,
+        "start_date": _parse_turkish_date((re.search(r"Yürürlük Tarihi\s+(\d{2}/\d{2}/\d{4})", text) or [None, ""])[1]),
+        "total": total,
+        "own_savings": own,
+        "state_contribution": state,
+        "total_paid": _bes_line_amount(text, "Tahsilat Tutarı (Devlet Katkısı Hariç)"),
+        "state_paid_in": _bes_line_amount(text, "Devlet Katkısı Tutarı"),
+        "pending": _bes_line_amount(text, "Bekleyen TL Tutar"),
+        "next_payment_date": None,
+        "next_payment_amount": None,
+        "vesting_pct": _bes_pct(pct_m.group(1)) if pct_m else None,
+        "report_date": _parse_turkish_date(report.group(1)) if report else None,
+    }
+    if targets:
+        summary["target_allocation"] = targets
+    return summary, funds
+
+
 def _parse_bes_pdf(text: str) -> tuple[dict, list[dict]]:
     """
     BES birikim özetini (özet sözlüğü, fon listesi) olarak çözer.
@@ -2455,7 +2631,7 @@ def _load_dataframe(content: bytes, ext: str):
     return None
 
 
-def parse_bank_file(content: bytes, filename: str, bank_hint: str = "auto", db=None) -> dict:
+def parse_bank_file(content: bytes, filename: str, bank_hint: str = "auto", db=None, owner_name: str = "") -> dict:
     """
     Ana giriş noktası. Dosyayı parse eder, önizleme döndürür.
 
@@ -2477,6 +2653,8 @@ def parse_bank_file(content: bytes, filename: str, bank_hint: str = "auto", db=N
     # in Configuration → Statement Value Mapping (falls back to hardcoded on failure).
     if db is not None:
         load_etiket_map(db)
+    global _OWN_NAMES
+    _OWN_NAMES = [_fold(owner_name).strip()] if owner_name and owner_name.strip() else []
 
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     errors = []
@@ -2507,8 +2685,8 @@ def parse_bank_file(content: bytes, filename: str, bank_hint: str = "auto", db=N
             }
         # BES birikim özeti → işlem değil, emeklilik hesabı + fon dağılımı.
         # Garanti markalı olduğu için kart/hesap çözümleyicilerinden ÖNCE gelmeli.
-        if text and _is_bes_pdf(text):
-            summary, funds = _parse_bes_pdf(text)
+        if text and (_is_bes_pdf(text) or _is_bes_summary_pdf(text)):
+            summary, funds = (_parse_bes_pdf if _is_bes_pdf(text) else _parse_bes_summary_pdf)(text)
             return {
                 "kind": "pension",
                 "bank_detected": "Garanti BBVA Emeklilik (BES)",
@@ -2745,18 +2923,28 @@ def import_transactions(
             return None
         return account_identity_by_ref.get(value, f"ref:{value}")
 
+    credit_identities = {f"account:{a.id}" for a in owned_accounts if a.type == "credit"}
+
     def enum_value(value):
         return value.value if hasattr(value, "value") else str(value)
 
+    # Card merchants seen so far per (date, amount, type, currency, account): a later line whose merchant
+    # text is merely a longer/shorter print of an earlier one reuses that one's key (see _cores_match).
+    known_cores: dict[tuple, list[str]] = {}
+
     def transaction_key(tx_date, amount, tx_type, currency, description, payment_method):
-        return (
-            tx_date,
-            round(float(amount or 0), 2),
-            enum_value(tx_type),
-            enum_value(currency or "TRY"),
-            (description or "").strip(),
-            account_identity(payment_method),
-        )
+        identity = account_identity(payment_method)
+        base = (tx_date, round(float(amount or 0), 2), enum_value(tx_type), enum_value(currency or "TRY"))
+        if identity in credit_identities:
+            core = _card_description_key(description)
+            seen = known_cores.setdefault(base + (identity,), [])
+            desc = next((k for k in seen if _cores_match(k, core)), None)
+            if desc is None:
+                seen.append(core)
+                desc = core
+        else:
+            desc = (description or "").strip()
+        return base + (desc, identity)
 
     # Counts, rather than a set, preserve legitimate repeated purchases with the
     # same fields. A re-import consumes the existing occurrences one by one.
@@ -2782,6 +2970,30 @@ def import_transactions(
                     tx.description, tx.payment_method,
                 )
                 existing_counts[key] = existing_counts.get(key, 0) + 1
+
+    # Open provisions imported earlier for these cards. A provision is a placeholder: THIS file
+    # settles each one -- the same line posted (flag cleared), still listed as a provision (kept),
+    # or gone (removed below, if the file is clearly newer than the provision).
+    provisions_by_key: dict[tuple, list] = {}
+    latest_by_method: dict[str, object] = {}
+    confirmed_provisions = 0
+    methods = set()
+    for row in rows:
+        method = row.get("payment_method") or default_payment_method
+        try:
+            row_date = date_type.fromisoformat(row["date"])
+        except Exception:
+            continue
+        if method:
+            methods.add(method)
+            if row_date > latest_by_method.get(method, date_type.min):
+                latest_by_method[method] = row_date
+    if skip_duplicates and methods:
+        for ptx in db.query(Tx).filter(
+            Tx.owner_id == owner_id, Tx.is_provision.is_(True), Tx.payment_method.in_(methods),
+        ).all():
+            pkey = transaction_key(ptx.date, ptx.amount, ptx.type, ptx.currency, ptx.description, ptx.payment_method)
+            provisions_by_key.setdefault(pkey, []).append(ptx)
 
     imported_indices = []
     skipped_indices = []
@@ -2822,6 +3034,12 @@ def import_transactions(
             )
             if skip_duplicates and existing_counts.get(dedupe_key, 0) > 0:
                 existing_counts[dedupe_key] -= 1
+                held = provisions_by_key.get(dedupe_key)
+                if held:
+                    ptx = held.pop()   # seen again -> not stale
+                    if not row.get("provision"):
+                        ptx.is_provision = False   # it posted: a normal movement from now on
+                        confirmed_provisions += 1
                 skipped += 1
                 skipped_indices.append(row_index)
                 continue
@@ -2870,6 +3088,7 @@ def import_transactions(
                 settles_account_key=settles_key,
                 source_filename=source_filename,
                 note="banka_import",
+                is_provision=bool(row.get("provision")),
             )
             _apply_rates(tx, db)
             db.add(tx)
@@ -2879,6 +3098,17 @@ def import_transactions(
         except Exception as e:
             errors.append(f"Satır atlandı: {row.get('date')} — {e}")
 
+    # Provisions this file no longer shows, although it reaches past their date (so it IS a later
+    # snapshot of the card): released or re-posted under other details -- the posted version, if
+    # any, was imported above as a normal row, so dropping the placeholder leaves no duplicate.
+    removed_provisions = []
+    for held in provisions_by_key.values():
+        for ptx in held:
+            if ptx.date <= latest_by_method.get(ptx.payment_method, date_type.min):
+                removed_provisions.append({"date": ptx.date.isoformat(), "description": ptx.description,
+                                           "amount": float(ptx.amount or 0)})
+                db.delete(ptx)
+
     db.commit()
     return {
         "imported": imported,
@@ -2886,6 +3116,8 @@ def import_transactions(
         "imported_indices": imported_indices,
         "skipped_indices": skipped_indices,
         "errors": errors,
+        "confirmed_provisions": confirmed_provisions,
+        "removed_provisions": removed_provisions,
     }
 
 

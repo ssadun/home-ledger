@@ -30,6 +30,9 @@ GARANTI_DONEMICI_BONUS = "garanti-bonus-Donemici Islemler - TL.pdf"
 # to lock in the account-identity shape, including "cutover" (HESAP KESİM TARİHİ).
 GARANTI_DONEMICI_REAL = "Donemici Islemler - TL.pdf"
 GARANTI_GELECEK_DONEM = "26.09 - Gelecek Donem Islemler - TL.pdf"
+# Same billing cycle (kesim 27.11.2026) dumped separately for the physical card and its sanal kart.
+GARANTI_DONEMICI_PHY = "garanti-bonus-donemici-phy-2026-11-25.pdf"
+GARANTI_DONEMICI_VIRT = "garanti-bonus-donemici-virt-2026-11-25.pdf"
 ON_BURGAN = "on-Hesap Hareketleri-tl.pdf"
 ON_BURGAN_FULL = "ON TL Hesap Hareketleri.pdf"
 MIDAS = "Midas_Ekstre_Mayıs_2026.pdf"
@@ -38,6 +41,8 @@ MIDAS_JULY_BIST = "Midas_Ekstre_Temmuz_2026_BIST.pdf"
 MIDAS_JULY_NASDAQ = "Midas_Ekstre_Temmuz_2026_NASDAQ.pdf"
 GARANTI_TL = "garanti-tl-hesaphareketleri.pdf"
 GARANTI_USD = "garanti-usd-hesaphareketleri.pdf"
+# 2-year USD account whose transfer lines mention "MİDAS MENKUL" — must not be taken for a Midas portfolio.
+GARANTI_USD_MIDAS_TRANSFERS = "garanti-usd-hesaphareketleri-2026-11-26.pdf"
 QNB_KAZANDIRAN = "qnb_kazandiran_hesap_hareketleri.pdf"
 ODEA_PDF = "odeabank-usd vadeli.pdf"
 ODEA_XLSX = "odebank Hesap Hareketleri Tablo usd vadeli.xlsx"
@@ -70,8 +75,23 @@ class TestGarantiCreditCard:
         assert res["expense_total"] == pytest.approx(137609.04)
         assert res["date_range"] == {"from": "2025-12-26", "to": "2026-01-25"}
 
+    def test_virtual_card_section_gets_its_own_source(self, res):
+        """The ekstre prints the sanal kart's rows under a "BONUS SANAL KART BİLGİLERİNİZ" header
+        with no card number per row. Those rows must NOT land on the physical card: the
+        Dönemiçi dump of the same card imports them under its own account, so mislabelling
+        here would duplicate every virtual-card purchase when the ekstre arrives."""
+        by_source = {}
+        for r in res["rows"]:
+            by_source[r["source"]] = by_source.get(r["source"], 0) + 1
+        assert by_source == {"4870 75** **** 1011": 104, "5440 78** **** 3037": 10}
+        virtual = res["accounts"][1]
+        assert virtual["number"] == "5440 78** **** 3037"
+        assert virtual["card_medium"] == "virtual"
+        # no own debt / due date -> the frontend must not open a Credit Payment for it
+        assert virtual["total"] is None and virtual["payment_due"] is None
+
     def test_card_identity(self, res):
-        assert len(res["accounts"]) == 1
+        assert len(res["accounts"]) == 2
         acc = res["accounts"][0]
         assert acc["type"] == "credit"
         assert acc["number"] == "4870 75** **** 1011"
@@ -116,7 +136,8 @@ class TestGarantiCreditCard:
         )
 
     def test_every_row_is_tagged_with_the_card(self, res):
-        assert {r["source"] for r in res["rows"]} == {"4870 75** **** 1011"}
+        # physical card + the sanal kart section (see test_virtual_card_section_...)
+        assert {r["source"] for r in res["rows"]} == {"4870 75** **** 1011", "5440 78** **** 3037"}
         assert {r["currency"] for r in res["rows"]} == {"TRY"}
 
     @pytest.mark.parametrize("needle,etiket,category_key", [
@@ -212,6 +233,29 @@ class TestGarantiDonemici:
         acc = res["accounts"][0]
         assert acc["cutover"] == "2026-06-26"
         assert acc["payment_due"] == "2026-07-06"
+
+
+class TestGarantiDonemiciVirtualCard:
+    """A sanal kart is dumped on its own but bills on the physical card's ekstre."""
+
+    def test_virtual_dump_is_flagged_and_shares_the_cycle(self, parse_sample):
+        virt = parse_sample(GARANTI_DONEMICI_VIRT)["accounts"][0]
+        phy = parse_sample(GARANTI_DONEMICI_PHY)["accounts"][0]
+        assert virt["number"] == "5440 **** **** 3037"
+        assert virt["card_medium"] == "virtual" and "card_medium" not in phy
+        # same HESAP KESİM / SON ÖDEME -> one Card Payment cycle for both cards
+        assert (virt["cutover"], virt["payment_due"]) == (phy["cutover"], phy["payment_due"]) == ("2026-11-27", "2026-12-07")
+
+    def test_open_provision_is_imported_but_flagged(self, parse_sample):
+        """The 300,00 TL "Açık Provizyon" (authorised, not posted) is outside the printed total:
+        it is imported as a pending row (``provision``) that a later import confirms or drops."""
+        res = parse_sample(GARANTI_DONEMICI_VIRT)
+        flagged = [r for r in res["rows"] if r.get("provision")]
+        assert [(r["description"], r["amount"], r["date"]) for r in flagged] == [("IYZICO *AMAZON.COM. İSTANBUL", 300.0, "2026-11-25")]
+        posted = [r for r in res["rows"] if not r.get("provision")]
+        assert len(posted) == 12
+        # the posted rows alone reconcile to the dump's printed total
+        assert sum(r["amount"] for r in posted if r["type"] == "expense") == pytest.approx(res["accounts"][0]["total"])
 
 
 # --------------------------------------------------------------------------
@@ -477,6 +521,23 @@ class TestStatementMappingFallback:
         assert bank_import._statement_mapping_category(
             etiket="Cafe & Restaurant", description="SBX İST ALLIANZ TOWER"
         ) == "coffee"
+
+    def test_equal_priority_description_beats_longer_etiket_key(self, monkeypatch):
+        from app.services import bank_import
+
+        monkeypatch.setattr(bank_import, "_ETIKET_RUNTIME", [
+            {"key": "saglikbakim", "category_key": "health",
+             "match_scope": "both", "priority": 100, "mapping_id": 1},
+            {"key": "karacay", "category_key": "selfcare",
+             "match_scope": "both", "priority": 100, "mapping_id": 2},
+        ])
+        assert bank_import._statement_mapping_category(
+            etiket="Sağlık / Bakım", description="MEHMET KARAÇAY İSTANBUL"
+        ) == "selfcare"
+        # no merchant hit -> the tag still applies
+        assert bank_import._statement_mapping_category(
+            etiket="Sağlık / Bakım", description="BIR ECZANE İSTANBUL"
+        ) == "health"
 
     def test_higher_priority_etiket_still_wins_over_description(self, monkeypatch):
         from app.services import bank_import
@@ -855,6 +916,15 @@ class TestGarantiOverdraftExportHeader:
         assert acc["iban"] == "TR190006200044000006659945"
 
 
+class TestGarantiUsdMentioningMidas:
+    def test_is_an_account_statement_not_a_midas_portfolio(self, parse_sample):
+        res = parse_sample(GARANTI_USD_MIDAS_TRANSFERS)
+        assert res.get("kind") != "investments"
+        assert res["total_rows"] == 55
+        net = res["income_total"] - res["expense_total"]
+        assert net == pytest.approx(res["accounts"][0]["balance"]) == pytest.approx(34.88)
+
+
 # --------------------------------------------------------------------------
 # Garanti checking account, USD — same parser, foreign currency
 # --------------------------------------------------------------------------
@@ -889,3 +959,38 @@ class TestGarantiAccountUSD:
         assert row["category_key"] == "salary"
         assert row["type"] == "income"
         assert row["amount"] == pytest.approx(3850.5)
+
+
+class TestOwnTransfer:
+    """Transfers between the user's own accounts are Wire Transfer, never spending."""
+
+    def setup_method(self):
+        import app.services.bank_import as bi
+        bi._OWN_NAMES = [bi._fold("Sadun Sevingen")]
+
+    def teardown_method(self):
+        import app.services.bank_import as bi
+        bi._OWN_NAMES = []
+
+    def test_own_name_transfer_is_wire_transfer(self):
+        from app.services.bank_import import _normalize_row
+        for d in ["440 SADUN SEVİNGEN PROVİZYON (KASADAN ÖDENEN KENDİSİ)", "Sadun Sevıngen--EFT-CEP ŞUBE",
+                  "Gönderen Adı:SADUN SEVİNGEN SN:1380000066 GönBanka:"]:
+            assert _normalize_row("2026-01-01", d, -100.0, account_type="bank")["category_key"] == "wire-transfer"
+
+    def test_payment_to_someone_else_is_not_a_transfer(self):
+        from app.services.bank_import import _is_own_transfer
+        assert not _is_own_transfer("EF0000196 SADUN SEVİNGEN-VERA TAKEV AYLIK 26-27")
+
+
+class TestBesEmeklilikSozlesmesiOzeti:
+    """Garanti internet şubesi 'Emeklilik Sözleşmesi Özeti' düzeni (BES Birikim Özeti'nden farklı)."""
+
+    def test_summary_and_funds_reconcile(self, parse_sample):
+        r = parse_sample("BES_Birikim_Ozeti-2026-11-28.pdf")
+        assert r["kind"] == "pension"
+        p = r["pension"]
+        assert p["contract_no"] == "17943452" and p["plan"] == "DİJİBES PLUS PLAN"
+        assert p["total"] == pytest.approx(130051.77) and p["state_contribution"] == pytest.approx(17053.83)
+        assert sum(f["value"] for f in r["funds"]) == pytest.approx(p["total"], abs=0.01)
+        assert [f["state"] for f in r["funds"]].count(True) == 1

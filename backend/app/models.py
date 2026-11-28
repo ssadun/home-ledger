@@ -155,6 +155,10 @@ class Transaction(Base):
     # elsewhere (payment_method, CreditPayment.account_key) for frontend lookups.
     settles_credit_payment_id = Column(Integer, nullable=True, index=True)
     settles_account_key = Column(String, nullable=True)
+    # Open card provision ("Açık Provizyon"): authorised but not yet posted. A later import of the
+    # same card either confirms it (same line posted -> flag cleared) or, when that import is
+    # clearly newer and no longer lists it, removes it. See services/bank_import.import_transactions.
+    is_provision = Column(Boolean, default=False)
 
     # Bank-account statement this movement belongs to (auto-linked by account +
     # statement period). The bank-account twin of credit_payment_id.

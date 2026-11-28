@@ -23,7 +23,7 @@
   // once automated by a ./push.sh that sed-matched the `build:auto` marker; that
   // script is gone, so the marker is kept only as a stable anchor if the bump is
   // ever scripted again.
-  const APP_BUILD = 7; // build:auto
+  const APP_BUILD = 8; // build:auto
   const APP_VERSION = 'v1.0.' + APP_BUILD;
 
   // ── Persistent grid/list "View" selection, shared across the whole app ──────
@@ -58,6 +58,7 @@
     { id: 'transactions',  icon: 'arrow-left-right', label: 'Transactions',  color: 'var(--green)',       parent: 'tx' },
     { id: 'accounts',      icon: 'wallet',           label: 'Assets',        color: 'var(--lavender)',       parent: 'acct' },
     { id: 'budgets',       icon: 'target',           label: 'Budgets',       color: 'var(--yellow)', href: 'Budgets.html' },
+    { id: 'reports',       icon: 'chart-pie',        label: 'Reports',       color: 'var(--sky)',    href: 'Reports.html' },
     { id: 'configuration', icon: 'settings-2',       label: 'Configuration', color: 'var(--steel)', parent: 'cfg' },
   ];
 

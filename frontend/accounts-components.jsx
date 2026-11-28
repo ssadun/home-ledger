@@ -292,6 +292,7 @@
           <div className="acct-card-end">
             {account.primary && <span className="acct-primary-tag"><Icon name="star" size={10} />Primary</span>}
             {isPrepaid && <span className="acct-prepaid-tag"><Icon name="wallet" size={10} />Prepaid</span>}
+            {window.HL_ACCOUNTS_API.isCardExpired(account) && <span className="acct-prepaid-tag" style={{ color: 'var(--red)' }}><Icon name="clock" size={10} />Expired</span>}
             <BalanceDisplay balance={displayBalance} cur={account.cur} size="large" />
           </div>
         </div>

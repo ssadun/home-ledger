@@ -42,6 +42,16 @@ def _attach_statement_labels(db: Session, txs: List[Transaction]) -> List[Transa
     return txs
 
 
+def ensure_transaction_provision_column(db: Session) -> None:
+    """Add transactions.is_provision (open card provision, see Transaction) to an existing SQLite DB."""
+    if db.bind.dialect.name != "sqlite":
+        return
+    cols = {row[1] for row in db.execute(text("PRAGMA table_info(transactions)")).fetchall()}
+    if "is_provision" not in cols:
+        db.execute(text("ALTER TABLE transactions ADD COLUMN is_provision BOOLEAN DEFAULT 0"))
+        db.commit()
+
+
 def ensure_transaction_settlement_columns(db: Session) -> None:
     """Add the card-payment settlement link columns to an existing SQLite database.
 
@@ -76,6 +86,9 @@ def _apply_rates(tx: Transaction, db: Session):
     ve panolarda ₺0 görünürler.
     """
     rate_row = db.query(ExchangeRate).filter(ExchangeRate.date <= tx.date).order_by(ExchangeRate.date.desc()).first()
+    if tx.currency != "TRY" and tx.date and (not rate_row or (tx.date - rate_row.date).days > 7):
+        from app.services.tcmb import ensure_rate_for_date
+        rate_row = ensure_rate_for_date(db, tx.date) or rate_row
     usd_try = rate_row.usd_try if rate_row else None
     eur_try = rate_row.eur_try if rate_row else None
     if usd_try:

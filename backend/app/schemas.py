@@ -225,6 +225,7 @@ class TransactionOut(BaseModel):
     settles_credit_payment_id: Optional[int] = None
     settles_account_key: Optional[str] = None
     statement_id: Optional[int] = None
+    is_provision: Optional[bool] = False
     # Read-only display label derived from the linked CreditPayment/Statement's
     # `name` (see services/statement_naming.py) -- wired in routers/transactions.py's
     # _attach_statement_labels(), never stored on the Transaction row itself.

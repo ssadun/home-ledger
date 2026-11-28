@@ -3,6 +3,7 @@
    ============================================================================ */
 
 .imp-modal{width:900px;max-width:96vw}
+@media (min-width:661px){.imp-modal{resize:both;min-width:560px;min-height:420px}}
 .imp-body{min-height:300px}
 
 /* ── Stepper ── */
@@ -109,11 +110,11 @@
 .imp-rev-count{font-size:12px;color:var(--muted);font-weight:500}
 
 .imp-rev-table{border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
-.imp-rev-thead,.imp-rev-row{display:grid;grid-template-columns:32px 148px 1fr 130px 132px 150px 160px 30px;align-items:center;gap:8px}
-.imp-rev-thead{padding:8px 12px;background:var(--bg3);border-bottom:1px solid var(--border)}
+.imp-rev-thead,.imp-rev-row{display:grid;grid-template-columns:32px 148px minmax(240px,1fr) 210px 132px 150px 160px 30px;align-items:center;gap:8px}
+.imp-rev-thead{padding:8px 12px;background:var(--bg3);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:2}
 .imp-rev-thead span{font-size:var(--fs-label);font-weight:700;letter-spacing:1px;color:var(--muted)}
 .imp-rev-thead span.ar{text-align:right}
-.imp-rev-body{max-height:340px;overflow-y:auto}
+.imp-rev-body{overflow-y:visible}
 .imp-rev-row{padding:6px 12px;border-bottom:1px solid var(--border);transition:var(--transition)}
 .imp-rev-row:last-child{border-bottom:none}
 .imp-rev-row.excluded{opacity:.4}
@@ -134,6 +135,8 @@
 .imp-date{font-variant-numeric:tabular-nums}
 .imp-desc{width:100%;min-width:0;box-sizing:border-box}
 .imp-cell-cat{min-width:0}
+.imp-cell-cat .ss-label-with-icon{gap:9px}
+.imp-cell-cat .ss-label-with-icon svg{width:16px;height:16px}
 .imp-cell-settle{min-width:0;display:flex;align-items:center;justify-content:center}
 .imp-settle-na{font-size:12px;color:var(--muted)}
 select.imp-cell{appearance:none;cursor:pointer;padding-right:22px;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23545b7a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");background-repeat:no-repeat;background-position:right 6px center}
@@ -204,7 +207,9 @@ select.imp-cell{appearance:none;cursor:pointer;padding-right:22px;background-ima
 .imp-done-t{font-size:18px;font-weight:700;color:var(--white)}
 .imp-done-s{font-size:13px;color:var(--slate)}
 .imp-done-grid{width:100%;margin-top:12px;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
-.imp-done-row{display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--bg3);border-bottom:1px solid var(--border)}
+.imp-done-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 14px;background:var(--bg3);border-bottom:1px solid var(--border)}
+.imp-done-virman{flex-basis:100%;font-size:12px;color:var(--slate)}
+.imp-done-virman .pos{color:var(--green)}.imp-done-virman .neg{color:var(--red)}
 .imp-done-row:last-child{border-bottom:none}
 .imp-done-acc{flex:1;text-align:left;font-size:13px;font-weight:600;color:var(--text)}
 .imp-done-n{font-size:11px;color:var(--muted)}
@@ -265,3 +270,7 @@ select.imp-cell{appearance:none;cursor:pointer;padding-right:22px;background-ima
   .imp-pen-row .imp-del{grid-area:del;justify-self:end}
   .imp-pen-id{flex-wrap:wrap}
 }
+
+/* Open card provision: imported as pending, settled by a later import */
+.imp-rev-row.is-prov{box-shadow:inset 3px 0 0 var(--orange)}
+.imp-rev-row.is-prov .imp-desc{font-style:italic}

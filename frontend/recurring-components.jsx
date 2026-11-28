@@ -10,7 +10,7 @@
 
   function paymentMethodAccounts() {
     return (window.ACCOUNTS_DATA ? window.ACCOUNTS_DATA.ACCOUNTS : [])
-      .filter(a => ['credit','debit','cash'].includes(a.type) || (a.type === 'bank' && a.showInPaymentMethod));
+      .filter(a => (['credit','debit','cash'].includes(a.type) || (a.type === 'bank' && a.showInPaymentMethod)) && !window.HL_ACCOUNTS_API.isCardExpired(a));
   }
   const PAYMENT_METHOD_GROUPS = [
     { label: 'Credit Cards',  type: 'credit' },
