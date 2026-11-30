@@ -844,11 +844,14 @@
   // people stay visible. shortcut: description heuristic, replace with a real own-account link if it misfires.
   const OWN_TRANSFER = /virman|sadun\s+sev[iıİ]ngen|kendisi|vadesizden|vadesize|vadeli\s+hesap|kazand[iıİ]ran\s+g[uüÜ]nl[uüÜ]k|midas\s+menkul/i;
   function dropOvernightNoise() {
+    // Money that arrives from MY OWN name (a hop between my accounts, e.g. before paying the school) is not an earning.
+    const me = window.HL_AUTH && window.HL_AUTH.getUser ? window.HL_AUTH.getUser() : null;
+    const myName = me && me.full_name ? window.trFold(me.full_name).trim() : '';
     const keys = new Set(ACCOUNTS.filter(a => a.type === 'bank' && a.bankSubtype === 'overnight').map(a => a.id));
     for (let i = TX.length - 1; i >= 0; i--) {
       const t = TX[i];
       // "Vadesize Dönen Anapara" / "Vadesizden Vadeliye Aktarım" = principal moving between demand and term deposit; "Stopaj" = withholding tax on deposit interest — none of it is real income/spending
-      if (PRINCIPAL_RETURN.test(t.desc || '') || (t.cat === 'wire-transfer' && OWN_TRANSFER.test(t.desc || '')) || (keys.has(t.paymentMethod) && OVERNIGHT_NOISE.has(t.cat) && t.note !== 'virman_fark')) TX.splice(i, 1);
+      if ((myName && t.type === 'income' && window.trFold(t.desc || '').includes(myName)) || PRINCIPAL_RETURN.test(t.desc || '') || (t.cat === 'wire-transfer' && OWN_TRANSFER.test(t.desc || '')) || (keys.has(t.paymentMethod) && OVERNIGHT_NOISE.has(t.cat) && t.note !== 'virman_fark')) TX.splice(i, 1);
     }
   }
 
