@@ -1423,11 +1423,15 @@
               <div className="modal-head">
                 <div className="modal-head-l">
                   <div className="modal-title"><Icon name="calculator" size={16} />Rate Exchange</div>
+                  <div className="modal-sub">Convert between currencies at the current rate</div>
                 </div>
                 <button id="dash-calc-modal-close-btn" className="m-close" onClick={() => setCalcOpen(false)}><Icon name="x" size={17} /></button>
               </div>
               <div className="modal-body">
                 <DashboardCalculator />
+              </div>
+              <div className="modal-foot">
+                <button id="dash-calc-modal-close-foot-btn" className="amb cancel" onClick={() => setCalcOpen(false)}><Icon name="x" size={14} />Close</button>
               </div>
             </div>
           </div>

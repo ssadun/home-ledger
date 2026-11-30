@@ -22,8 +22,11 @@
 .rpt-filter-bar .filter-field .filter-label{display:flex}
 
 /* ── Header calculator shortcut, placed beside the portaled profile avatar ── */
-.dash-calc-profile-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:1px solid var(--muted);border-radius:50%;background:var(--bg3);color:var(--muted);cursor:pointer;transition:var(--transition);font-family:var(--font-sans);padding:0;flex-shrink:0}
-.dash-calc-profile-btn:hover,.dash-calc-profile-btn.active{background:var(--bg4);border-color:var(--muted);color:var(--muted)}
+.dash-calc-profile-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:1px solid #545B7B;border-radius:50%;background:var(--bg3);color:#545B7B;cursor:pointer;transition:var(--transition);font-family:var(--font-sans);padding:0;flex-shrink:0}
+.dash-calc-profile-btn.active{background:var(--bg4);border-color:#545B7B;color:#545B7B}
+.dash-calc-profile-btn svg{color:#545B7B;stroke:#545B7B;transition:var(--transition)}
+.dash-calc-profile-btn:hover{background:var(--bg4)}   /* only the calculator glyph changes colour on hover, not the ring */
+.dash-calc-profile-btn:hover svg{color:#EF4444;stroke:#EF4444}
 #dash-header-calculator-btn .lc{color:var(--green)}
 
 /* ── KPI group wrapper ── */
@@ -197,12 +200,13 @@
 
 /* ── Dashboard Calculator ── */
 .dash-calc-body{width:100%;max-width:934px;display:flex;flex-direction:column;gap:14px}
-.dash-calc-modal{width:425px!important;min-width:425px!important;max-width:none!important;flex:0 0 425px;--form-control-row-w:100%;animation:none}
-.dash-calc-modal .modal-head{border-bottom:none;padding:15px 16px 25px}
-.dash-calc-modal .modal-title{font-weight:400}
-.dash-calc-modal .modal-body{padding:0;gap:0}
+.dash-calc-modal{--form-control-row-w:100%;animation:none}   /* same shell as Edit Transaction: standard width, head border, footer */
+.dash-calc-modal .modal-body{gap:14px}
 .dash-calc-modal .dash-calc-body{max-width:none;gap:0}
-.dash-calc-modal .dash-calc-panel{border:none;border-radius:0}
+.dash-calc-modal .dash-calc-panel{border:none;border-radius:0;background:none;overflow:visible}
+.dash-calc-modal .dash-calc-main{padding:0}
+.dash-calc-modal .dash-calc-rate-grid{background:none;padding:0}
+.dash-calc-modal .dash-calc-rate{background:none;padding-top:18px}
 .dash-calc-panel{background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius2);overflow:hidden}
 .dash-calc-main{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:0 16px 16px}
 .dash-calc-field{display:flex;flex-direction:column;gap:6px;min-width:0}
