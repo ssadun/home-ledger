@@ -1573,6 +1573,18 @@ def _is_odea_pdf(text: str) -> bool:
     return _is_odea_grid([[line] for line in (text or "").splitlines()[:40]])
 
 
+def _closing_balance_from_rows(rows: list[dict]):
+    """Closing balance = running balance of the NEWEST movement. Statements list rows newest-first (Odea) or
+    oldest-first, so the order is read from the dates instead of assuming the last row is the latest."""
+    with_bal = [r for r in rows if r.get("balance") is not None]
+    if not with_bal:
+        return None
+    first, last = with_bal[0], with_bal[-1]
+    if str(first.get("date") or "") > str(last.get("date") or ""):
+        return first["balance"]   # newest-first: the top row is the latest
+    return last["balance"]
+
+
 def _parse_odea_grid(grid: list[list]) -> tuple[list[dict], list[dict]]:
     """Odea PDF/XLSX tablo grid'ini işlem satırları + hesap kimliğine çevirir."""
     rows: list[dict] = []
@@ -1638,7 +1650,7 @@ def _parse_odea_grid(grid: list[list]) -> tuple[list[dict], list[dict]]:
         accounts.append({
             "source": iban, "type": "bank", "number": None, "card_number": None,
             "iban": iban, "branch": None, "holder": holder,
-            "currency": currency, "balance": last_balance, "institution": "odea",
+            "currency": currency, "balance": _closing_balance_from_rows(rows), "institution": "odea",
         })
     return rows, accounts
 
@@ -1664,7 +1676,7 @@ def _parse_odea_pdf(content: bytes, text: str) -> tuple[list[dict], list[dict]]:
                 row["source"] = iban
         if not accounts and rows:
             currency = rows[0].get("currency") or "TRY"
-            balance = next((r.get("balance") for r in reversed(rows) if r.get("balance") is not None), None)
+            balance = _closing_balance_from_rows(rows)
             accounts.append({
                 "source": iban, "type": "bank", "number": None, "card_number": None,
                 "iban": iban, "branch": None, "holder": holder or None,

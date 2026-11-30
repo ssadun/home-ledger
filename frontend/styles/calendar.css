@@ -160,12 +160,12 @@
   .cal-layout{grid-template-columns:minmax(0,600px);justify-content:center}
   /* Single column now — flatten the column wrappers so all four blocks stack in
      one grid, letting the Income/Expense chips sit directly under Total Balance */
-  .cal-col{display:contents}
+  .cal-col,.cal-col-inner{display:contents}
   .cal-total-chip{order:1}
   .cal-summary{order:2}
-  .cal-pf-wrap{order:2}
   .cal-card{order:3}
-  .cal-detail{order:4}
+  .cal-pf-wrap{order:4}
+  .cal-detail{order:5}
 }
 
 @media (max-width:660px){

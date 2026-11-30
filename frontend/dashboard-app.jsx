@@ -435,25 +435,37 @@
       .sort((a, b) => (Number(b.tryV) || 0) - (Number(a.tryV) || 0));
   }
 
-  function TopFiveCard({ txList, tabs }) {
-    const [tab, setTab] = React.useState(0);
+  function TopFiveCard({ txList, tabs, onOpenTx }) {
+    const [tab, setTab] = React.useState(1);   // starts on the month tab
+    // Picking a month in the chart switches the card from the year tab to that month (not on first render).
+    const monthPrefix = tabs[1] && tabs[1].prefix;
+    const prevMonth = React.useRef(monthPrefix);
+    React.useEffect(() => {
+      if (prevMonth.current !== monthPrefix) { prevMonth.current = monthPrefix; setTab(1); }
+    }, [monthPrefix]);
     const [full, setFull] = React.useState(null);   // 'expense' | 'income' → list of the whole period
-    const [detail, setDetail] = React.useState(null); // one movement, read-only
     const cur = tabs[Math.min(tab, tabs.length - 1)];
     const acctName = id => { const a = ACCOUNTS.find(x => x.id === id); return a ? a.name : (id || ''); };
     const ddmmyyyy = d => String(d || '').split('-').reverse().join('.');
+    // Month tab: open the Transactions page on that month, filtered to spending / earnings and biggest first.
+    // Year tab: the Transactions page is month-based, so the full-year list opens here instead.
+    const goOrList = (type) => {
+      const m = /^(\d{4})-(\d{2})$/.exec(cur.prefix);
+      if (tab === 1 && m) window.location.href = 'Spending.html?month=' + (Number(m[2]) - 1) + '&year=' + m[1] + '&type=' + type + '&sort=amt&dir=desc';
+      else setFull(type);
+    };
     const section = (label, type, color) => {
       const all = periodMovers(txList, cur.prefix, type);
       const total = all.reduce((sum, t) => sum + (Number(t.tryV) || 0), 0);
       return (
         <div className="dash-top5-col">
-          <button type="button" className="dash-top5-label dash-top5-head" style={{ color }} onClick={() => setFull(type)} title={'Show all ' + all.length + ' ' + label.toLowerCase()}>
-            <span>{label}</span><b>{netWorthLabel(total)}</b><span className="dash-top5-all">All {all.length} <Icon name="chevron-right" size={11} /></span>
+          <button type="button" className="dash-top5-label dash-top5-head" style={{ color }} onClick={() => goOrList(type)} title={tab === 1 ? 'Open these ' + label.toLowerCase() + ' in Transactions, biggest first' : 'Show all ' + all.length + ' ' + label.toLowerCase()}>
+            <span>{label}</span><b>{netWorthLabel(total)}</b>
           </button>
           {all.length === 0 && <div className="dash-top5-empty">No data</div>}
           {all.slice(0, 5).map(t => (
             <div className="dash-top5-row is-click" key={t.id} title={t.desc + ' · ' + t.date} role="button" tabIndex={0}
-              onClick={() => setDetail(t)} onKeyDown={e => { if (e.key === 'Enter') setDetail(t); }}>
+              onClick={() => onOpenTx && onOpenTx(t)} onKeyDown={e => { if (e.key === 'Enter' && onOpenTx) onOpenTx(t); }}>
               <span className="dash-top5-desc">{t.desc || (CATS[t.cat] || {}).label || t.cat}</span>
               <span className="dash-top5-amt" style={{ color }}>{netWorthLabel(t.tryV)}</span>
             </div>
@@ -487,7 +499,7 @@
               <div className="modal-body dash-top5-list">
                 {fullRows.map((t, i) => (
                   <div className="dash-top5-frow is-click" key={t.id} role="button" tabIndex={0}
-                    onClick={() => setDetail(t)} onKeyDown={e => { if (e.key === 'Enter') setDetail(t); }}>
+                    onClick={() => onOpenTx && onOpenTx(t)} onKeyDown={e => { if (e.key === 'Enter' && onOpenTx) onOpenTx(t); }}>
                     <span className="dash-top5-rank">{i + 1}</span>
                     <span className="dash-top5-fmain">
                       <span className="dash-top5-desc">{t.desc || (CATS[t.cat] || {}).label || t.cat}</span>
@@ -500,48 +512,126 @@
             </div>
           </div>
         )}
-        {detail && (() => {
-          const t = detail;
-          const sym = { TRY: '₺', USD: '$', EUR: '€' }[t.cur] || '';
-          const rows = [
-            ['Date', String(t.date || '').split('-').reverse().join('.')],
-            ['Type', t.type === 'income' ? 'Earning' : 'Spending'],
-            ['Category', (CATS[t.cat] || {}).label || t.cat],
-            ['Account / Card', (ACCOUNTS.find(a => a.id === t.paymentMethod) || {}).name || t.paymentMethod || '–'],
-            ['Amount', sym + grp(Math.abs(Number(t.amt) || 0), 2) + ' ' + (t.cur || '')],
-            t.cur && t.cur !== 'TRY' && ['In TRY', netWorthLabel(t.tryV, 2)],
-            ['Payer', t.payer || '–'],
-            t.type === 'expense' && ['Paying For', t.payingFor || '–'],
-            t.statementLabel && ['Statement', t.statementLabel],
-            t.note && t.note !== 'banka_import' && t.note !== 'virman_fark' && ['Note', t.note],
-          ].filter(Boolean);
-          return (
-            <div className="backdrop" onMouseDown={e => { if (e.target.classList.contains('backdrop')) setDetail(null); }}>
-              <div className="modal dash-top5-modal">
-                <div className="modal-head">
-                  <div className="modal-head-l"><div className="modal-title"><Icon name="receipt" size={16} />Movement Details</div></div>
-                  <button id="dash-top5-detail-close-btn" className="m-close" onClick={() => setDetail(null)}><Icon name="x" size={17} /></button>
-                </div>
-                <div className="modal-body dash-top5-detail">
-                  <div className="dash-top5-detail-desc">{t.desc}</div>
-                  {rows.map(([k, v]) => (<div className="dash-top5-drow" key={k}><span>{k}</span><b>{v}</b></div>))}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
       </div>
     );
   }
 
-  function CalendarInsights({ trend, txList }) {
+  function CalendarInsights({ trend, txList, onOpenTx }) {
     const [selKey, setSelKey] = React.useState(trend.length ? trend[trend.length - 1].key : '');
     const sel = trend.find(d => d.key === selKey) || trend[trend.length - 1];
     if (!sel) return null;
     return (
       <div className="dash-widget-full dash-insights">
         <AssetsVsSpendChart data={trend} title="Total Assets & Spending — Last 12 Months" icon="line-chart" selKey={sel.key} onSelect={setSelKey} />
-        <TopFiveCard txList={txList} tabs={[{ label: String(CURRENT_YEAR), prefix: String(CURRENT_YEAR) }, { label: sel.label + ' ' + sel.year, prefix: sel.key }]} />
+        <TopFiveCard onOpenTx={onOpenTx} txList={txList} tabs={[{ label: String(CURRENT_YEAR), prefix: String(CURRENT_YEAR) }, { label: sel.label + ' ' + sel.year, prefix: sel.key }]} />
+      </div>
+    );
+  }
+
+  // ── Investment distribution: inner ring = the account it sits in, outer ring = what it is (TL, Dolar, NASDAQ, BES, Altın …) ──
+  const SUNBURST_COLORS = { 'TL': 'var(--accent)', 'Dolar': 'var(--green)', 'Euro': 'var(--coral)', 'NASDAQ': 'var(--lavender)', 'BES': 'var(--orange)',
+    'Altın': 'var(--gold)', 'Gümüş': 'var(--steel)', 'BIST / Fon': 'var(--sky)', 'Nakit': 'var(--mint)', 'Yatırım': 'var(--slate)' };
+
+  function buildInvestmentSunburst(accounts, holdings) {
+    const byPlatform = {};
+    (holdings || []).forEach(h => { (byPlatform[h.platform] = byPlatform[h.platform] || []).push(h); });
+    const ccy = c => (c === 'TRY' ? 'TL' : c === 'USD' ? 'Dolar' : c === 'EUR' ? 'Euro' : c || 'TL');
+    const out = [];
+    (accounts || []).forEach(a => {
+      const bal = accountBalanceTry(a);
+      const kids = {};
+      if (a.type === 'invest' || a.type === 'pension') {
+        const hs = byPlatform[a.name] || [];
+        let sum = 0;
+        hs.forEach(h => {
+          const name = String(h.name || '');
+          const label = a.type === 'pension' ? 'BES'
+            : /g[uü]m[uü][sş]|silver/i.test(name) ? 'Gümüş'
+            : (String(h.assetType).toLowerCase() === 'gold' || /alt[iı]n|gold/i.test(name)) ? 'Altın'
+            : (/nasdaq/i.test(a.name) || h.cur === 'USD') ? 'NASDAQ' : 'BIST / Fon';
+          const v = invTryValue(h); sum += v; kids[label] = (kids[label] || 0) + v;
+        });
+        if (!hs.length) { if (bal > 0) kids[a.type === 'pension' ? 'BES' : 'Yatırım'] = bal; }
+        else if (bal - sum > Math.max(1, bal * 0.02)) kids['Nakit'] = bal - sum;
+      } else if (['bank', 'cash', 'wallet'].includes(a.type) && bal > 0) {
+        kids[ccy(a.cur)] = bal;
+      }
+      const children = Object.entries(kids).filter(([, v]) => v > 0).map(([label, value]) => ({ label, value, color: SUNBURST_COLORS[label] || 'var(--slate)' }))
+        .sort((x, y) => y.value - x.value);
+      const total = children.reduce((t, c) => t + c.value, 0);
+      if (total <= 0) return;
+      const inst = a.institution && a.institution !== '\u2013' ? a.institution : '';
+      const tail = String(a.number || '').replace(/\D/g, '').slice(-4);   // the same holder name repeats across accounts
+      out.push({ key: a.id, label: (a.type === 'invest' || a.type === 'pension' || !inst) ? a.name : inst + ' \u00b7 ' + a.name + (tail ? ' \u00b7 ' + tail : ''), total, children });
+    });
+    return out.sort((x, y) => y.total - x.total);
+  }
+
+  function sunburstArc(cx, cy, r0, r1, a0, a1) {
+    if (a1 - a0 >= Math.PI * 2 - 0.0001) a1 = a0 + Math.PI * 2 - 0.0001;
+    const p = (r, a) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
+    const [x0, y0] = p(r1, a0), [x1, y1] = p(r1, a1), [x2, y2] = p(r0, a1), [x3, y3] = p(r0, a0);
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    return 'M' + x0 + ',' + y0 + ' A' + r1 + ',' + r1 + ' 0 ' + large + ' 1 ' + x1 + ',' + y1 + ' L' + x2 + ',' + y2 + ' A' + r0 + ',' + r0 + ' 0 ' + large + ' 0 ' + x3 + ',' + y3 + ' Z';
+  }
+
+  function InvestmentSunburst({ accounts, holdings }) {
+    const data = buildInvestmentSunburst(accounts, holdings);
+    const grand = data.reduce((t, d) => t + d.total, 0);
+    if (!grand) return null;
+    const cx = 150, cy = 150, TWO_PI = Math.PI * 2;
+    let a = 0;
+    const inner = [], outer = [];
+    data.forEach(d => {
+      const span = d.total / grand * TWO_PI;
+      inner.push({ d, a0: a, a1: a + span });
+      let b = a;
+      d.children.forEach(c => { const cs = c.value / grand * TWO_PI; outer.push({ d, c, a0: b, a1: b + cs }); b += cs; });
+      a += span;
+    });
+    const pct = v => (v / grand * 100).toFixed(1) + '%';
+    return (
+      <div className="dash-widget dash-widget-full dash-sunburst" id="dash-investment-distribution">
+        <div className="dash-widget-head">
+          <Icon name="pie-chart" size={15} />
+          <span className="dash-widget-title">Investment Distribution</span>
+        </div>
+        <div className="dash-sb-body">
+          <svg className="dash-sb-svg" viewBox="0 0 300 300">
+            {inner.map(({ d, a0, a1 }) => (
+              <path key={d.key} d={sunburstArc(cx, cy, 52, 86, a0, a1)} fill={'color-mix(in srgb, ' + d.children[0].color + ' 55%, var(--bg2))'} stroke="var(--bg3)" strokeWidth="1.5">
+                <title>{d.label + ': ' + assetDomainMoney(d.total, 'TRY', 0) + ' (' + pct(d.total) + ')'}</title>
+              </path>
+            ))}
+            {outer.map(({ d, c, a0, a1 }, i) => (
+              <path key={d.key + ':' + c.label + i} d={sunburstArc(cx, cy, 90, 138, a0, a1)} fill={c.color} stroke="var(--bg3)" strokeWidth="1.5">
+                <title>{d.label + ' \u2192 ' + c.label + ': ' + assetDomainMoney(c.value, 'TRY', 0) + ' (' + pct(c.value) + ')'}</title>
+              </path>
+            ))}
+            <text x={cx} y={cy - 2} textAnchor="middle" fontSize="15" fontWeight="700" fill="var(--white)" fontFamily="var(--font-sans)">{'\u20ba' + grp(grand, 0)}</text>
+            <text x={cx} y={cy + 15} textAnchor="middle" fontSize="9" fill="var(--muted)" fontFamily="var(--font-sans)">total</text>
+          </svg>
+          <div className="dash-sb-legend">
+            {data.map(d => (
+              <div className="dash-sb-group" key={d.key}>
+                <div className="dash-sb-acct">
+                  <span className="dash-sb-dot" style={{ background: 'color-mix(in srgb, ' + d.children[0].color + ' 55%, var(--bg2))' }} />
+                  <span className="dash-sb-name" title={d.label}>{d.label}</span>
+                  <b>{'\u20ba' + grp(d.total, 0)}</b>
+                  <small>{pct(d.total)}</small>
+                </div>
+                {d.children.map(c => (
+                  <div className="dash-sb-row" key={c.label}>
+                    <span className="dash-sb-dot" style={{ background: c.color }} />
+                    <span className="dash-sb-name">{c.label}</span>
+                    <span>{'\u20ba' + grp(c.value, 0)}</span>
+                    <small>{pct(c.value)}</small>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
     );
   }
@@ -1145,7 +1235,8 @@
             {tab === 'calendar' && (
               <React.Fragment>
                 <CalendarWidget />
-                <CalendarInsights trend={netWorthTrend} txList={TX} />
+                <CalendarInsights trend={netWorthTrend} txList={TX} onOpenTx={(tx) => setModal({ tx })} />
+                <InvestmentSunburst accounts={ACCOUNTS} holdings={HOLDINGS} />
               </React.Fragment>
             )}
 

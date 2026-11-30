@@ -216,12 +216,12 @@
     const savedFilters = React.useMemo(() => {
       // A deep link to one row (?highlight=) or one month must not be hidden by filters left over from earlier
       // browsing (a stale search, or the default that hides Wire Transfers), so it starts from a clean slate.
-      if (URLP.has('highlight') || URLP.has('month') || URLP.has('account')) return { cat: 'all' };
+      if (URLP.has('highlight') || URLP.has('month') || URLP.has('account')) return { cat: URLP.has('type') && !URLP.has('highlight') ? DEFAULT_CATEGORY_FILTER : 'all' };
       try { return JSON.parse(localStorage.getItem(FILTERS_KEY) || '{}'); } catch (e) { return {}; }
     }, []);
     const [month, setMonth] = React.useState(() => { const m = URLP.has('month') ? +URLP.get('month') : (savedFilters.month ?? NaN); return (m >= 0 && m <= 11) ? m : CURRENT_MONTH; });   // 0-indexed
     const [year, setYear] = React.useState(() => { const y = URLP.has('year') ? +URLP.get('year') : (savedFilters.year ?? NaN); return (y >= 2000 && y <= 2100) ? y : CURRENT_YEAR; });
-    const [type, setType] = React.useState(savedFilters.type || 'all');
+    const [type, setType] = React.useState(['income', 'expense'].includes(URLP.get('type')) ? URLP.get('type') : (savedFilters.type || 'all'));   // ?type= deep link (Dashboard Top 5)
     const [payer, setPayer] = React.useState(savedFilters.payer || 'all');
     const [payingFor, setPayingFor] = React.useState(savedFilters.payingFor || 'all');
     // Account-to-account movements are available on demand, but keeping them out
@@ -327,7 +327,7 @@
       } catch (e) { /* private browsing / storage full -- filters just won't survive a refresh */ }
     }, [month, year, periodOn, type, payer, payingFor, cat, source, paymentSource, stmtSource, search]);
 
-    const [sort, setSort] = React.useState({ col: 'date', dir: 'desc' });
+    const [sort, setSort] = React.useState(() => ({ col: URLP.get('sort') || 'date', dir: URLP.get('dir') === 'asc' ? 'asc' : 'desc' }));
     const [page, setPage] = React.useState(1);
     const [perPage, setPerPage] = React.useState(() => { const v = +localStorage.getItem('hl-rows-per-page'); return [10, 20, 30, 40, 50, 100].includes(v) ? v : 10; });
     React.useEffect(() => { try { localStorage.setItem('hl-rows-per-page', String(perPage)); } catch (e) {} }, [perPage]);
@@ -384,7 +384,8 @@
         if (type !== 'all' && r.type !== type) return false;
         if (payer !== 'all' && r.payer !== payer) return false;
         if (payingFor !== 'all' && r.payingFor !== payingFor) return false;
-        if (cat === DEFAULT_CATEGORY_FILTER && r.cat === 'wire-transfer') return false;
+        // Opened from the Dashboard Top 5 (?type=): card payments are not spending/earnings there either, so match its total.
+        if (cat === DEFAULT_CATEGORY_FILTER && (r.cat === 'wire-transfer' || (URLP.has('type') && r.cat === 'credit-card-payment'))) return false;
         if (cat !== 'all' && cat !== DEFAULT_CATEGORY_FILTER && r.cat !== cat) return false;
         if (paymentSource !== 'all' && r.paymentMethod !== paymentSource) return false;
         if (source !== 'all') {
@@ -404,6 +405,7 @@
       const { col, dir } = sort;
       arr.sort((a, b) => {
         let av = a[col], bv = b[col];
+        if (col === 'amt') { av = a.tryV != null ? a.tryV : a.amt; bv = b.tryV != null ? b.tryV : b.amt; }   // mixed currencies: compare in TRY
         if (col === 'cat') { av = CATS[a.cat].label; bv = CATS[b.cat].label; }
         if (typeof av === 'string') { av = av.toLowerCase(); bv = bv.toLowerCase(); }
         if (av < bv) return dir === 'asc' ? -1 : 1;

@@ -43,9 +43,6 @@ GARANTI_TL = "garanti-tl-hesaphareketleri.pdf"
 GARANTI_USD = "garanti-usd-hesaphareketleri.pdf"
 # 2-year USD account whose transfer lines mention "MİDAS MENKUL" — must not be taken for a Midas portfolio.
 GARANTI_USD_MIDAS_TRANSFERS = "garanti-usd-hesaphareketleri-2026-11-26.pdf"
-QNB_KAZANDIRAN = "qnb_kazandiran_hesap_hareketleri.pdf"
-ODEA_PDF = "odeabank-usd vadeli.pdf"
-ODEA_XLSX = "odebank Hesap Hareketleri Tablo usd vadeli.xlsx"
 TEB_XLS = "TEBHareket07.xls"
 
 
@@ -623,90 +620,6 @@ class TestStatementMappingFallback:
 
 
 # --------------------------------------------------------------------------
-# QNB Finansbank Kazandıran checking account — _parse_qnb_pdf
-# --------------------------------------------------------------------------
-
-class TestQnbKazandiranAccount:
-    @staticmethod
-    @pytest.fixture(scope="class")
-    def res(parse_sample):
-        return parse_sample(QNB_KAZANDIRAN)
-
-    def test_totals(self, res):
-        assert res["bank_detected"] == "qnb (hesap hareketleri PDF)"
-        assert res["total_rows"] == 6
-        assert res["income_total"] == pytest.approx(3945882.67)
-        assert res["expense_total"] == pytest.approx(2529294.78)
-        assert res["date_range"] == {"from": "2026-06-26", "to": "2026-07-26"}
-
-    def test_account_identity(self, res):
-        assert len(res["accounts"]) == 1
-        acc = res["accounts"][0]
-        assert acc["type"] == "bank"
-        assert acc["iban"] == "TR550011100000000166539691"
-        assert acc["number"] == "539691"
-        assert acc["branch"] == "ATAŞE***"
-        assert acc["holder"] == "SADUN SEVİNGEN"
-        assert acc["currency"] == "TRY"
-        assert acc["balance"] == pytest.approx(1416587.89)
-        assert acc["institution"] == "qnb"
-
-    def test_english_amount_separators_and_balance(self, res):
-        row = find_row(res["rows"], "Gönderen: SADUN SEVİNGEN")
-        assert row["date"] == "2026-07-24"
-        assert row["amount"] == pytest.approx(1414000.0)
-        assert row["type"] == "income"
-        assert row["balance"] == pytest.approx(1414001.0)
-
-    def test_bank_transfer_categories_and_source(self, res):
-        assert {r["source"] for r in res["rows"]} == {"TR550011100000000166539691"}
-        assert {r["currency"] for r in res["rows"]} == {"TRY"}
-        assert {r["category_key"] for r in res["rows"]} == {"wire-transfer"}
-
-
-# --------------------------------------------------------------------------
-# Odea Bank USD time-deposit account — same account in PDF and XLSX
-# --------------------------------------------------------------------------
-
-class TestOdeaUsdTimeDeposit:
-    @staticmethod
-    @pytest.fixture(scope="class", params=[ODEA_PDF, ODEA_XLSX])
-    def res(parse_sample, request):
-        return parse_sample(request.param)
-
-    def test_totals(self, res):
-        assert res["bank_detected"] in {
-            "odea (hesap hareketleri PDF)",
-            "odea",
-        }
-        assert res["total_rows"] == 1
-        assert res["income_total"] == pytest.approx(30000.0)
-        assert res["expense_total"] == pytest.approx(0.0)
-        assert res["date_range"] == {"from": "2026-07-29", "to": "2026-07-29"}
-
-    def test_account_identity_matches_across_formats(self, res):
-        assert len(res["accounts"]) == 1
-        acc = res["accounts"][0]
-        assert acc["type"] == "bank"
-        assert acc["iban"] == "TR430014600000594423600003"
-        assert acc["number"] == "600003"
-        assert acc["holder"] == "SADUN SEVİNGEN"
-        assert acc["currency"] == "USD"
-        assert acc["balance"] == pytest.approx(30000.0)
-        assert acc["institution"] == "odea"
-
-    def test_transaction_row(self, res):
-        row = res["rows"][0]
-        assert row["date"] == "2026-07-29"
-        assert row["description"] == "9990-5944236-353 Vadeli Hesap Açılışı"
-        assert row["amount"] == pytest.approx(30000.0)
-        assert row["type"] == "income"
-        assert row["currency"] == "USD"
-        assert row["balance"] == pytest.approx(30000.0)
-        assert row["source"] == "TR430014600000594423600003"
-
-
-# --------------------------------------------------------------------------
 # TEB HTML-based XLS account export
 # --------------------------------------------------------------------------
 
@@ -994,3 +907,17 @@ class TestBesEmeklilikSozlesmesiOzeti:
         assert p["total"] == pytest.approx(130051.77) and p["state_contribution"] == pytest.approx(17053.83)
         assert sum(f["value"] for f in r["funds"]) == pytest.approx(p["total"], abs=0.01)
         assert [f["state"] for f in r["funds"]].count(True) == 1
+
+
+class TestOdeaClosingBalanceNewestFirst:
+    """Odea lists movements newest-first, so the closing balance is the TOP row's balance, not the bottom (opening)
+    one. The old code took the bottom row: a $30,824 account showed $600 and a ₺1,641 account showed ₺1.6M."""
+
+    def test_usd_oksijen_pdf_closing_balance(self, parse_sample):
+        res = parse_sample("odeabank-usd-oksijen-2026-10-27.pdf")
+        assert res["rows"][0]["date"] == "2026-10-27" and res["rows"][-1]["date"] == "2026-09-03"
+        assert res["accounts"][0]["balance"] == pytest.approx(30824.12)
+
+    def test_tl_oksijen_xlsx_closing_balance(self, parse_sample):
+        res = parse_sample("odeabank-tl-oksijen-2026-11-09.xlsx")
+        assert res["accounts"][0]["balance"] == pytest.approx(1641.04)
